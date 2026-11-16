@@ -7,6 +7,8 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+## [2026.11.0-rc.15] - 2026-11-16
+
 ### Changed
 
 - Changed recalibration to run tergite-tuner on the executor's own cluster and coordinator, which the tuner leaves open,
