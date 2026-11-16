@@ -43,7 +43,7 @@ from libs.quantum_executor.base.executor import QuantumExecutor
 from libs.quantum_executor.base.quantum_job.dtos import NativeQobjConfig
 from libs.quantum_executor.base.quantum_job.typing import QExperimentResult
 from libs.quantum_executor.quantify.defcals import add_pulse_calibration
-from libs.quantum_executor.quantify.device import apply_calibration, remove_elements
+from libs.quantum_executor.quantify.device import apply_calibration
 from libs.quantum_executor.quantify.experiments import get_circuit_experiments
 from libs.quantum_executor.quantify.scheduling import get_compilation_config
 from libs.quantum_executor.quantify.simulated_chip.component import (
@@ -136,8 +136,6 @@ class QuantifyExecutor(QuantumExecutor):
             self.device_name, self.quantify_config
         )
         apply_calibration(self._quantum_device, backend_config)
-        # whether a recalibration left the clusters and quantum devices to get anew
-        self._is_stale = False
 
     def recalibrate(self, **kwargs) -> DeviceCalibration | None:
         """Recalibrates the executor
@@ -149,10 +147,6 @@ class QuantifyExecutor(QuantumExecutor):
         if cluster is None:
             return None
 
-        # tergite_tuner creates its own transmons by these names; the next job gets them
-        # anew, not this recalibration, whose time limit could interrupt that halfway
-        self._is_stale = True
-        remove_elements(self._quantum_device)
         results = self._recalibrate_cluster(*cluster)
         if isinstance(results, DeviceCalibration):
             logging.info(f"calibration complete. Saving to {self.calib_seed_file}...")
@@ -161,6 +155,7 @@ class QuantifyExecutor(QuantumExecutor):
             self.backend_config = self.backend_config.model_copy(
                 update={"calibration_config": results.to_calibration_config()}
             )
+            apply_calibration(self._quantum_device, self.backend_config)
         return results
 
     def add_pulse_calibration(
@@ -181,20 +176,6 @@ class QuantifyExecutor(QuantumExecutor):
             calibration, self.backend_config, self.quantify_config
         )
 
-    def _load_device_if_stale(self) -> None:
-        """Gets the quantum device anew, if a recalibration removed its transmons"""
-        if not self._is_stale:
-            return
-        self._load_quantum_device()
-        self._is_stale = False
-
-    def _load_quantum_device(self) -> None:
-        """Gets the quantum device anew, with the calibration's transmons"""
-        self._quantum_device = _get_quantum_device(
-            self.device_name, self.quantify_config
-        )
-        apply_calibration(self._quantum_device, self.backend_config)
-
     def to_circuit_experiments(
         self, circuits: List[QasmCircuit], native_config: NativeQobjConfig, /
     ) -> List[CircuitExperiment[Schedule]]:
@@ -211,7 +192,6 @@ class QuantifyExecutor(QuantumExecutor):
         Raises:
             UnsupportedCircuitError: a circuit has a gate or qubits the device lacks
         """
-        self._load_device_if_stale()
         return get_circuit_experiments(
             self._quantum_device,
             self.backend_config,
@@ -241,7 +221,6 @@ class QuantifyExecutor(QuantumExecutor):
         if self._experiment_delay > 0:
             time.sleep(self._experiment_delay)
 
-        self._load_device_if_stale()
         # Stop any running sequences.
         self._coordinator.stop()
 
@@ -319,8 +298,8 @@ class QuantifyExecutor(QuantumExecutor):
     def _run_tuner(
         self, name: str, conf: InstrumentConfig, is_real: bool
     ) -> DeviceCalibration | None:
-        """Runs tergite-tuner's recalibration on the executor's own cluster and
-        coordinator, which it leaves open, in its real cluster mode or its dummy one"""
+        """Runs tergite-tuner's recalibration on the executor's own cluster, coordinator
+        and quantum device, which it leaves open, in its real cluster mode or its dummy one"""
         backend_config = self.backend_config
         cluster_mode = MeasurementMode.real if is_real else MeasurementMode.dummy
         logging.info(f"recalibrating {name} in {cluster_mode} mode...")
@@ -329,6 +308,7 @@ class QuantifyExecutor(QuantumExecutor):
             results_file=Path(self.calib_seed_file).with_suffix(".tuner.json"),
             cluster=self._coordinator.get_component(f"ic_{name}").instrument,
             coordinator=self._coordinator,
+            quantum_device=self._quantum_device,
             cluster_mode=cluster_mode,
             stdout_log_level=25,
             file_log_level=25,
