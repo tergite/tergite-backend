@@ -149,9 +149,8 @@ class QuantifyExecutor(QuantumExecutor):
         if cluster is None:
             return None
 
-        # tergite_tuner creates its own transmons by these names, and closes every cluster
-        # as it connects its own, this executor's too; the next job gets them anew, not this
-        # recalibration, whose time limit could interrupt that halfway
+        # tergite_tuner creates its own transmons by these names; the next job gets them
+        # anew, not this recalibration, whose time limit could interrupt that halfway
         self._is_stale = True
         remove_elements(self._quantum_device)
         results = self._recalibrate_cluster(*cluster)
@@ -182,18 +181,15 @@ class QuantifyExecutor(QuantumExecutor):
             calibration, self.backend_config, self.quantify_config
         )
 
-    def _connect_if_stale(self) -> None:
-        """Connects the clusters and gets the quantum device anew, if a recalibration
-        left them closed"""
+    def _load_device_if_stale(self) -> None:
+        """Gets the quantum device anew, if a recalibration removed its transmons"""
         if not self._is_stale:
             return
-        self._coordinator = self._create_coordinator(should_reset_clusters=False)
         self._load_quantum_device()
         self._is_stale = False
 
     def _load_quantum_device(self) -> None:
-        """Gets the quantum device anew, with the calibration's transmons:
-        tergite_tuner's Instrument.close_all may have closed them"""
+        """Gets the quantum device anew, with the calibration's transmons"""
         self._quantum_device = _get_quantum_device(
             self.device_name, self.quantify_config
         )
@@ -215,7 +211,7 @@ class QuantifyExecutor(QuantumExecutor):
         Raises:
             UnsupportedCircuitError: a circuit has a gate or qubits the device lacks
         """
-        self._connect_if_stale()
+        self._load_device_if_stale()
         return get_circuit_experiments(
             self._quantum_device,
             self.backend_config,
@@ -245,7 +241,7 @@ class QuantifyExecutor(QuantumExecutor):
         if self._experiment_delay > 0:
             time.sleep(self._experiment_delay)
 
-        self._connect_if_stale()
+        self._load_device_if_stale()
         # Stop any running sequences.
         self._coordinator.stop()
 
@@ -317,20 +313,22 @@ class QuantifyExecutor(QuantumExecutor):
         chip as the tuner would real hardware, its cluster a dummy the chip is behind"""
         if self._chip is None:
             return self._run_tuner(name, conf, is_real=not conf.is_dummy)
-        with connect_tuner_to_chip(_get_dummy_modules(conf), self._chip):
+        with connect_tuner_to_chip(self._chip):
             return self._run_tuner(name, conf, is_real=True)
 
     def _run_tuner(
         self, name: str, conf: InstrumentConfig, is_real: bool
     ) -> DeviceCalibration | None:
-        """Runs tergite-tuner's recalibration through the cluster, in its real cluster
-        mode or its dummy one"""
+        """Runs tergite-tuner's recalibration on the executor's own cluster and
+        coordinator, which it leaves open, in its real cluster mode or its dummy one"""
         backend_config = self.backend_config
         cluster_mode = MeasurementMode.real if is_real else MeasurementMode.dummy
         logging.info(f"recalibrating {name} in {cluster_mode} mode...")
         return recalibrate(
             backend_config=backend_config,
             results_file=Path(self.calib_seed_file).with_suffix(".tuner.json"),
+            cluster=self._coordinator.get_component(f"ic_{name}").instrument,
+            coordinator=self._coordinator,
             cluster_mode=cluster_mode,
             stdout_log_level=25,
             file_log_level=25,
@@ -355,9 +353,7 @@ class QuantifyExecutor(QuantumExecutor):
 
     def close(self) -> None:
         """Stops and closes the clusters, those of every other QuantifyExecutor too"""
-        # a recalibration's tuner has closed them already
-        if not self._is_stale:
-            self._coordinator.stop()
+        self._coordinator.stop()
         # FIXME: This global is unnatural but QCoDeS is forcing us to do this
         #   Unfortunately, this means closing one instance of this class closes
         #   all clusters of all other instances. But if we don't, __init__ will be a problem
@@ -370,7 +366,7 @@ class QuantifyExecutor(QuantumExecutor):
     def _close_cached_instruments(cls) -> None:
         for instruments in cls._non_gc_instruments.values():
             for instrument in instruments.values():
-                # Instrument.close_all, which tergite_tuner calls, may have closed it
+                # Instrument.close_all may have closed it
                 if Instrument.is_valid(instrument):
                     instrument.close()
         cls._non_gc_instruments.clear()

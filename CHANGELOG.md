@@ -7,6 +7,11 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+### Changed
+
+- Changed recalibration to run tergite-tuner on the executor's own cluster and coordinator, which the tuner leaves open,
+  where before the tuner closed every cluster and the next job had to reconnect them
+
 ## [2026.11.0-rc.14] - 2026-11-10
 
 ### Fixed

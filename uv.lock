@@ -2609,7 +2609,7 @@ requires-dist = [
     { name = "sqlmodel", specifier = "~=0.0.24" },
     { name = "starlette", specifier = "~=0.48.0" },
     { name = "tabulate", specifier = ">=0.9.0" },
-    { name = "tergite-tuner", specifier = ">=2026.10.0rc6,<2026.11.0" },
+    { name = "tergite-tuner", specifier = ">=2026.10.0rc12,<2026.11.0" },
     { name = "threadpoolctl", specifier = ">=3.1" },
     { name = "toml", specifier = ">=0.10.2" },
     { name = "uvicorn", specifier = "~=0.46.0" },
@@ -2633,7 +2633,7 @@ dev = [
 
 [[package]]
 name = "tergite-tuner"
-version = "2026.10.0rc6"
+version = "2026.10.0rc12"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cf-xarray" },
@@ -2653,9 +2653,9 @@ dependencies = [
     { name = "tomlkit" },
     { name = "xarray" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/31/9f/b3139c891ee09fc86a0d0528894accee529496dcda77fb96d313bfc91316/tergite_tuner-2026.10.0rc6.tar.gz", hash = "sha256:670a615f3825bd2e3d87bdca6cc20cbdb15870a56130749448b107d1748fc40c", size = 368577, upload-time = "2026-11-04T01:55:54.543Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/07/63/98ed2998ad9f7bafb28860e8763697f65a9aa7cbacffa6541a19c254887d/tergite_tuner-2026.10.0rc12.tar.gz", hash = "sha256:95fe29d709d431dd0925eb58a038cd1cb2c36a162e7815385f371f1432ed9d34", size = 246544, upload-time = "2026-11-16T13:07:20.371Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/cf/b7/5f5145e23b5a89725aec51e3206547b5a03c90db6a3b2b340a378df515dc/tergite_tuner-2026.10.0rc6-py3-none-any.whl", hash = "sha256:5f3df116d2a580ffc3b878b92a81d861a3720395444c386602efdb6c0344bb1a", size = 223164, upload-time = "2026-11-04T01:55:53.222Z" },
+    { url = "https://files.pythonhosted.org/packages/20/61/12c7066347714e208daec970c6ba6cd7bd99029437d84756af6dbe7804a8/tergite_tuner-2026.10.0rc12-py3-none-any.whl", hash = "sha256:1dc08589b6f0430b3382dc86be5ec2566f34560fc0cb931e31534009a5bcde74", size = 222126, upload-time = "2026-11-16T13:07:19.001Z" },
 ]
 
 [[package]]

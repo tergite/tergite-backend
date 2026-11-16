@@ -14,9 +14,11 @@
 import enum
 from os import PathLike
 from pathlib import Path
-from typing import Dict, Optional, Tuple, Unpack
+from typing import Any, Dict, Optional, Tuple, Unpack
 
 import toml
+from qblox_instruments import Cluster
+from quantify_scheduler.instrument_coordinator import InstrumentCoordinator
 from tergite_tuner import NodeEnum, SessionContext, read_result, run_node
 from tergite_tuner.config.session import SessionOptions
 
@@ -64,6 +66,8 @@ _INITIAL_QUBITS_NODE_RUN_MAP = {
 def recalibrate(
     backend_config: BackendConfig,
     results_file: Path,
+    cluster: Cluster,
+    coordinator: InstrumentCoordinator,
     **session_options: Unpack[SessionOptions],
 ) -> DeviceCalibration:
     """Recalibrate the entire device and updates the calibration seed file
@@ -72,6 +76,8 @@ def recalibrate(
         backend_config: The backend configuration
         results_file: where the tuner's results of the last recalibration are kept, which this
             one starts from and replaces, as the tuner keeps nothing between its sessions
+        cluster: the connected cluster the tuner measures on, which it leaves open
+        coordinator: the instrument coordinator holding the cluster's component
         session_options: the options for creating the session
 
     Returns:
@@ -79,8 +85,9 @@ def recalibrate(
     """
     if results_file.exists():
         session_options["calibration"] = str(results_file)
-    session = _recalibrate_all_qubits(**session_options)
-    session = _recalibrate_all_couplers(session)
+    hardware = {"cluster": cluster, "coordinator": coordinator}
+    session = _recalibrate_all_qubits(hardware, **session_options)
+    session = _recalibrate_all_couplers(session, hardware)
     results = read_result(session, session_only=False)
     results_file.write_text(results.model_dump_json())
     coupler_index_map = {
@@ -111,11 +118,13 @@ def _get_coupler_roles(device_config: PathLike) -> Dict[str, Tuple[str, str]]:
 
 
 def _recalibrate_all_qubits(
+    hardware: Dict[str, Any],
     **session_options: Unpack[SessionOptions],
 ) -> SessionContext:
     """Recalibrates only the qubits passed, ignoring the couplers
 
     Args:
+        hardware: the cluster and coordinator the tuner runs on
         session_options: the options for setting up the session
 
     Returns:
@@ -131,6 +140,7 @@ def _recalibrate_all_qubits(
                 node=node,
                 refresh_session=False,
                 keep_data_files=False,
+                **hardware,
                 **session_options,
             )
         elif run_mode == _RunMode.ONE_QUBIT_AT_A_TIME:
@@ -141,6 +151,7 @@ def _recalibrate_all_qubits(
                     node=node,
                     refresh_session=False,
                     keep_data_files=False,
+                    **hardware,
                     **session_options,
                 )
         else:
@@ -149,11 +160,14 @@ def _recalibrate_all_qubits(
     return session
 
 
-def _recalibrate_all_couplers(session: SessionContext) -> SessionContext:
+def _recalibrate_all_couplers(
+    session: SessionContext, hardware: Dict[str, Any]
+) -> SessionContext:
     """Recalibrates only the couplers in session
 
     Args:
         session: the session context
+        hardware: the cluster and coordinator the tuner runs on
 
     Returns:
         the updated session context
@@ -164,14 +178,20 @@ def _recalibrate_all_couplers(session: SessionContext) -> SessionContext:
     for coupler in couplers:
         is_fixed_duration = coupler in fixed_duration_couplers
         session = _recalibrate_one_coupler(
-            coupler, is_fixed_duration=is_fixed_duration, session=session
+            coupler,
+            is_fixed_duration=is_fixed_duration,
+            session=session,
+            hardware=hardware,
         )
 
     return session
 
 
 def _recalibrate_one_coupler(
-    coupler: str, is_fixed_duration: bool, session: SessionContext
+    coupler: str,
+    is_fixed_duration: bool,
+    session: SessionContext,
+    hardware: Dict[str, Any],
 ) -> SessionContext:
     """Recalibrates the coupler given the session
 
@@ -179,6 +199,7 @@ def _recalibrate_one_coupler(
         coupler: the coupler name
         is_fixed_duration: whether the coupler's duration is fixed
         session: the session context
+        hardware: the cluster and coordinator the tuner runs on
 
     Returns:
         the updated session context
@@ -197,6 +218,7 @@ def _recalibrate_one_coupler(
             node=node,
             refresh_session=False,
             keep_data_files=False,
+            **hardware,
         )
 
     return session
