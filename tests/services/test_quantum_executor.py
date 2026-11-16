@@ -106,20 +106,21 @@ def test_executors_of_two_quantify_configs_are_built_one_after_another(tmp_path)
     [None, RuntimeError("tuner failed"), TimeoutError("took longer than 4 seconds")],
     ids=["succeeded", "failed", "timed-out"],
 )
-def test_executor_reaches_its_clusters_after_a_recalibration(
+def test_recalibration_runs_the_tuner_on_the_executors_own_cluster(
     tmp_path, mocker, tuner_error
 ):
-    """tergite_tuner closes every cluster as it connects its own, so the executor's next
-    job reconnects them, whether the recalibration succeeded, failed or ran out of time
-    """
-    import qblox_instruments
+    """The executor's next job runs on the same cluster and coordinator, whether the
+    recalibration succeeded, failed or ran out of time"""
+    from qcodes import Instrument
 
     from libs.quantum_executor.quantify.executor import QuantifyExecutor
 
     from ..utils.env import TEST_QUANTIFY_CONFIG_FILE, TEST_QUANTIFY_METADATA_FILE
 
+    passed = {}
+
     def recalibrate(**kwargs):
-        qblox_instruments.Cluster.close_all()
+        passed.update(cluster=kwargs["cluster"], coordinator=kwargs["coordinator"])
         if tuner_error is not None:
             raise tuner_error
 
@@ -134,23 +135,26 @@ def test_executor_reaches_its_clusters_after_a_recalibration(
         ),
         **_get_calibration_kwargs(tmp_path),
     )
+    coordinator = executor._coordinator
 
     try:
         executor.recalibrate()
     except (RuntimeError, TimeoutError):
         pass
-    executor._connect_if_stale()
+    executor._load_device_if_stale()
 
+    assert passed["coordinator"] is coordinator is executor._coordinator
+    assert (
+        coordinator.get_component(f"ic_{passed['cluster'].name}").instrument
+        is passed["cluster"]
+    )
+    assert Instrument.is_valid(passed["cluster"])
     executor._coordinator.stop()
-    assert executor._coordinator.components()
 
 
-def test_recalibration_may_take_the_transmons_names_and_close_every_instrument(
-    tmp_path, mocker
-):
-    """tergite_tuner creates transmons by the device's qubits' names, and its
-    Cluster.close_all is QCoDeS's Instrument.close_all, so the executor gives the names
-    up first and its next job gets the quantum device anew"""
+def test_recalibration_may_take_the_transmons_names(tmp_path, mocker):
+    """tergite_tuner creates transmons by the device's qubits' names, so the executor
+    gives the names up first and its next job gets the quantum device anew"""
     from qcodes import Instrument
     from quantify_scheduler.device_under_test.transmon_element import (
         BasicTransmonElement,
@@ -172,15 +176,14 @@ def test_recalibration_may_take_the_transmons_names_and_close_every_instrument(
 
     def recalibrate(**kwargs):
         for name in transmon_names:
-            Instrument(name)
-        Instrument.close_all()
+            Instrument(name).close()
 
     mocker.patch(
         "libs.quantum_executor.quantify.executor.recalibrate", side_effect=recalibrate
     )
 
     executor.recalibrate()
-    executor._connect_if_stale()
+    executor._load_device_if_stale()
 
     device = executor._quantum_device
     assert Instrument.is_valid(device)
