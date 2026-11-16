@@ -277,9 +277,35 @@ def test_a_czs_phase_corrections_go_to_its_qubits_by_role(tmp_path, roles, expec
         "control": math.degrees(coupler["control_rz_lambda"]),
         "target": math.degrees(coupler["target_rz_lambda"]),
     }
-    got = (edge.parent_phase_correction(), edge.child_phase_correction())
+    got = (edge.cz.parent_phase_correction(), edge.cz.child_phase_correction())
     device.close()
     assert got == pytest.approx(tuple(corrections[role] for role in expected))
+
+
+def test_a_couplers_cz_plays_at_its_calibrated_frequency(tmp_path):
+    """tergite-tuner keeps the CZ's frequency as its offset from the downconversion
+    frequency, so the edge converts it both ways"""
+    from quantify_scheduler.device_under_test.quantum_device import QuantumDevice
+
+    from libs.quantum_executor.quantify.device import (
+        apply_calibration,
+        get_frame_frequencies,
+    )
+
+    seed = get_gate_level_seed()
+    frequency = seed["calibration_config"]["coupler"][0]["frequency"]
+    seed_file = tmp_path / "seed.toml"
+    seed_file.write_text(toml.dumps(seed))
+    config = BackendConfig.from_toml(TEST_BACKEND_SETTINGS_FILE, seed_file=seed_file)
+    device = QuantumDevice("test_cz_frequency")
+    apply_calibration(device, config)
+    edge = device.get_edge("q12_q13")
+
+    cz_config = edge.generate_edge_config()["q12_q13"]["CZ"]
+    frame_frequency = get_frame_frequencies(device)["q12_q13_coupler"]
+    device.close()
+    assert cz_config.factory_kwargs["square_freq"] == pytest.approx(frequency)
+    assert frame_frequency == pytest.approx(frequency)
 
 
 def test_a_device_reapplied_after_its_instruments_closed_keeps_the_new_ones(

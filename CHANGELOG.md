@@ -7,6 +7,14 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+## [2026.11.0-rc.16] - 2026-11-16
+
+### Changed
+
+- Changed recalibration to run tergite-tuner on the executor's own transmons and coupler edges, now tergite-tuner's
+  `ExtendedTransmon` and a `CouplerEdge` built on its `ExtendedCompositeSquareEdge`, which the tuner sets back after each
+  node; before, the executor gave up its transmons to the tuner and the next job had to reload its quantum device
+
 ## [2026.11.0-rc.15] - 2026-11-16
 
 ### Changed

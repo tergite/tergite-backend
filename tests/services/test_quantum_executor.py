@@ -106,12 +106,13 @@ def test_executors_of_two_quantify_configs_are_built_one_after_another(tmp_path)
     [None, RuntimeError("tuner failed"), TimeoutError("took longer than 4 seconds")],
     ids=["succeeded", "failed", "timed-out"],
 )
-def test_recalibration_runs_the_tuner_on_the_executors_own_cluster(
+def test_recalibration_runs_the_tuner_on_the_executors_own_instruments(
     tmp_path, mocker, tuner_error
 ):
-    """The executor's next job runs on the same cluster and coordinator, whether the
-    recalibration succeeded, failed or ran out of time"""
+    """The executor's next job runs on the same cluster, coordinator and transmons,
+    whether the recalibration succeeded, failed or ran out of time"""
     from qcodes import Instrument
+    from tergite_tuner.backend import ExtendedTransmon
 
     from libs.quantum_executor.quantify.executor import QuantifyExecutor
 
@@ -120,7 +121,11 @@ def test_recalibration_runs_the_tuner_on_the_executors_own_cluster(
     passed = {}
 
     def recalibrate(**kwargs):
-        passed.update(cluster=kwargs["cluster"], coordinator=kwargs["coordinator"])
+        passed.update(
+            cluster=kwargs["cluster"],
+            coordinator=kwargs["coordinator"],
+            quantum_device=kwargs["quantum_device"],
+        )
         if tuner_error is not None:
             raise tuner_error
 
@@ -136,62 +141,29 @@ def test_recalibration_runs_the_tuner_on_the_executors_own_cluster(
         **_get_calibration_kwargs(tmp_path),
     )
     coordinator = executor._coordinator
+    transmons = [
+        executor._quantum_device.get_element(name)
+        for name in executor._quantum_device.elements()
+    ]
 
     try:
         executor.recalibrate()
     except (RuntimeError, TimeoutError):
         pass
-    executor._load_device_if_stale()
 
     assert passed["coordinator"] is coordinator is executor._coordinator
+    assert passed["quantum_device"] is executor._quantum_device
+    assert transmons
+    for transmon in transmons:
+        assert isinstance(transmon, ExtendedTransmon)
+        assert Instrument.is_valid(transmon)
+        assert executor._quantum_device.get_element(transmon.name) is transmon
     assert (
         coordinator.get_component(f"ic_{passed['cluster'].name}").instrument
         is passed["cluster"]
     )
     assert Instrument.is_valid(passed["cluster"])
     executor._coordinator.stop()
-
-
-def test_recalibration_may_take_the_transmons_names(tmp_path, mocker):
-    """tergite_tuner creates transmons by the device's qubits' names, so the executor
-    gives the names up first and its next job gets the quantum device anew"""
-    from qcodes import Instrument
-    from quantify_scheduler.device_under_test.transmon_element import (
-        BasicTransmonElement,
-    )
-
-    from libs.quantum_executor.quantify.executor import QuantifyExecutor
-
-    from ..utils.env import TEST_QUANTIFY_CONFIG_FILE, TEST_QUANTIFY_METADATA_FILE
-
-    executor = QuantifyExecutor(
-        quantify_config_file=TEST_QUANTIFY_CONFIG_FILE,
-        quantify_metadata_file=TEST_QUANTIFY_METADATA_FILE,
-        backend_config=BackendConfig.from_toml(
-            _BACKEND_CONFIG_PATH, seed_file=_CALIBRATION_SEED_FILE
-        ),
-        **_get_calibration_kwargs(tmp_path),
-    )
-    transmon_names = set(executor._quantum_device.elements())
-
-    def recalibrate(**kwargs):
-        for name in transmon_names:
-            Instrument(name).close()
-
-    mocker.patch(
-        "libs.quantum_executor.quantify.executor.recalibrate", side_effect=recalibrate
-    )
-
-    executor.recalibrate()
-    executor._load_device_if_stale()
-
-    device = executor._quantum_device
-    assert Instrument.is_valid(device)
-    assert set(device.elements()) == transmon_names
-    for name in transmon_names:
-        element = device.get_element(name)
-        assert isinstance(element, BasicTransmonElement)
-        assert Instrument.is_valid(element)
 
 
 def test_executor_refuses_a_missing_tuner_config(tmp_path):

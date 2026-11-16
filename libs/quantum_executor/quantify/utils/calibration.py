@@ -18,6 +18,7 @@ from typing import Any, Dict, Optional, Tuple, Unpack
 
 import toml
 from qblox_instruments import Cluster
+from quantify_scheduler.device_under_test.quantum_device import QuantumDevice
 from quantify_scheduler.instrument_coordinator import InstrumentCoordinator
 from tergite_tuner import NodeEnum, SessionContext, read_result, run_node
 from tergite_tuner.config.session import SessionOptions
@@ -68,6 +69,7 @@ def recalibrate(
     results_file: Path,
     cluster: Cluster,
     coordinator: InstrumentCoordinator,
+    quantum_device: QuantumDevice,
     **session_options: Unpack[SessionOptions],
 ) -> DeviceCalibration:
     """Recalibrate the entire device and updates the calibration seed file
@@ -78,6 +80,8 @@ def recalibrate(
             one starts from and replaces, as the tuner keeps nothing between its sessions
         cluster: the connected cluster the tuner measures on, which it leaves open
         coordinator: the instrument coordinator holding the cluster's component
+        quantum_device: the quantum device whose transmons and coupler edges the tuner
+            calibrates on, setting each back when its node ends
         session_options: the options for creating the session
 
     Returns:
@@ -85,7 +89,11 @@ def recalibrate(
     """
     if results_file.exists():
         session_options["calibration"] = str(results_file)
-    hardware = {"cluster": cluster, "coordinator": coordinator}
+    hardware = {
+        "cluster": cluster,
+        "coordinator": coordinator,
+        "quantum_device": quantum_device,
+    }
     session = _recalibrate_all_qubits(hardware, **session_options)
     session = _recalibrate_all_couplers(session, hardware)
     results = read_result(session, session_only=False)
@@ -124,7 +132,7 @@ def _recalibrate_all_qubits(
     """Recalibrates only the qubits passed, ignoring the couplers
 
     Args:
-        hardware: the cluster and coordinator the tuner runs on
+        hardware: the cluster, coordinator and quantum device the tuner runs on
         session_options: the options for setting up the session
 
     Returns:
@@ -167,7 +175,7 @@ def _recalibrate_all_couplers(
 
     Args:
         session: the session context
-        hardware: the cluster and coordinator the tuner runs on
+        hardware: the cluster, coordinator and quantum device the tuner runs on
 
     Returns:
         the updated session context
@@ -199,7 +207,7 @@ def _recalibrate_one_coupler(
         coupler: the coupler name
         is_fixed_duration: whether the coupler's duration is fixed
         session: the session context
-        hardware: the cluster and coordinator the tuner runs on
+        hardware: the cluster, coordinator and quantum device the tuner runs on
 
     Returns:
         the updated session context

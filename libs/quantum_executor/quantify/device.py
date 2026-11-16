@@ -22,15 +22,15 @@ from qcodes import Instrument, ManualParameter
 from quantify_scheduler import Schedule
 from quantify_scheduler.backends.graph_compilation import OperationCompilationConfig
 from quantify_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfig
-from quantify_scheduler.device_under_test.edge import Edge
 from quantify_scheduler.device_under_test.quantum_device import QuantumDevice
-from quantify_scheduler.device_under_test.transmon_element import BasicTransmonElement
 from quantify_scheduler.operations.pulse_library import (
     IdlePulse,
     ShiftClockPhase,
     SoftSquarePulse,
 )
 from quantify_scheduler.resources import ClockResource
+from tergite_tuner.backend import ExtendedCompositeSquareEdge, ExtendedTransmon
+from tergite_tuner.lib.utils.schedules import DOWNCONVERT_FREQUENCY
 
 from libs.device_parameters import BackendConfig, DeviceCalibration
 from libs.device_parameters.dtos import (
@@ -46,59 +46,60 @@ QBLOX_TIMEGRID_INTERVAL = 4e-9
 RESET_DURATION = 300e-6
 
 
-class CouplerEdge(Edge):
-    """A tunable coupler between two transmons, named {parent}_{child}, whose CZ is a soft
-    square pulse on its flux port at its frequency, between two waits, followed by a phase
-    correction of each transmon"""
+class CouplerEdge(ExtendedCompositeSquareEdge):
+    """A tunable coupler between two transmons, named {parent}_{child}, with tergite-tuner's
+    CZ parameters, which a recalibration sets; its CZ is a soft square pulse on its flux
+    port at its frequency, between two waits, followed by a phase correction of each
+    transmon"""
 
     def __init__(
         self, parent_element_name: str, child_element_name: str, **kwargs: Any
     ) -> None:
         super().__init__(parent_element_name, child_element_name, **kwargs)
-        self.cz_amplitude = ManualParameter(
-            "cz_amplitude", instrument=self, initial_value=0.0
-        )
-        self.cz_duration = ManualParameter(
-            "cz_duration", instrument=self, unit="s", initial_value=0.0
-        )
         self.cz_wait = ManualParameter(
             "cz_wait", instrument=self, unit="s", initial_value=0.0
         )
-        self.cz_frequency = ManualParameter(
-            "cz_frequency", instrument=self, unit="Hz", initial_value=0.0
-        )
-        self.parent_phase_correction = ManualParameter(
-            "parent_phase_correction", instrument=self, unit="deg", initial_value=0.0
-        )
-        self.child_phase_correction = ManualParameter(
-            "child_phase_correction", instrument=self, unit="deg", initial_value=0.0
-        )
 
-    def generate_edge_config(self) -> Dict[str, Dict[str, OperationCompilationConfig]]:
-        """Gets the compilation config of this edge's CZ
+    def get_cz_clock_frequency(self) -> float:
+        """Gets the frequency of the CZ's clock, in hertz, which tergite-tuner keeps as
+        its offset from the downconversion frequency
 
         Returns:
-            the CZ's compilation config, keyed by this edge's name
+            the frequency the CZ's flux pulse plays at
         """
-        return {
-            self.name: {
-                "CZ": OperationCompilationConfig(
-                    factory_func=get_cz_schedule,
-                    factory_kwargs={
-                        "square_amp": self.cz_amplitude(),
-                        "square_duration": self.cz_duration(),
-                        "square_port": f"{self.name}:fl",
-                        "square_clock": f"{self.name}.cz",
-                        "square_freq": self.cz_frequency(),
-                        "wait_duration": self.cz_wait(),
-                        "parent_phase": self.parent_phase_correction(),
-                        "parent_clock": f"{self._parent_element_name}.01",
-                        "child_phase": self.child_phase_correction(),
-                        "child_clock": f"{self._child_element_name}.01",
-                    },
-                )
-            }
-        }
+        return DOWNCONVERT_FREQUENCY - self.clock_freqs.cz_freq()
+
+    def set_cz_clock_frequency(self, frequency: float) -> None:
+        """Sets the frequency of the CZ's clock, in hertz
+
+        Args:
+            frequency: the frequency the CZ's flux pulse plays at
+        """
+        self.clock_freqs.cz_freq(DOWNCONVERT_FREQUENCY - frequency)
+
+    def generate_edge_config(self) -> Dict[str, Dict[str, OperationCompilationConfig]]:
+        """Gets the compilation config of this edge's operations, its CZ the backend's
+
+        Returns:
+            the operations' compilation configs, keyed by this edge's name
+        """
+        config = super().generate_edge_config()
+        config[self.name]["CZ"] = OperationCompilationConfig(
+            factory_func=get_cz_schedule,
+            factory_kwargs={
+                "square_amp": self.cz.square_amp(),
+                "square_duration": self.cz.square_duration(),
+                "square_port": f"{self.name}:fl",
+                "square_clock": f"{self.name}.cz",
+                "square_freq": self.get_cz_clock_frequency(),
+                "wait_duration": self.cz_wait(),
+                "parent_phase": self.cz.parent_phase_correction(),
+                "parent_clock": f"{self._parent_element_name}.01",
+                "child_phase": self.cz.child_phase_correction(),
+                "child_clock": f"{self._child_element_name}.01",
+            },
+        )
+        return config
 
 
 def get_cz_schedule(
@@ -115,7 +116,7 @@ def get_cz_schedule(
 ) -> Schedule:
     """Gets the schedule of a coupler's CZ: a wait, the soft square pulse, a wait again,
     the phase corrections of the two transmons, and a grid interval before the next phase
-    update; a pulse of no duration is left out
+    update; a pulse of no duration is left out, and an uncalibrated (NaN) phase shifts none
 
     Args:
         square_amp: the pulse's amplitude
@@ -147,8 +148,9 @@ def get_cz_schedule(
         )
         if wait_duration > 0:
             schedule.add(IdlePulse(duration=wait_duration))
-    schedule.add(ShiftClockPhase(phase_shift=parent_phase, clock=parent_clock))
-    schedule.add(ShiftClockPhase(phase_shift=child_phase, clock=child_clock))
+    for phase, clock in ((parent_phase, parent_clock), (child_phase, child_clock)):
+        shift = 0.0 if math.isnan(phase) else phase
+        schedule.add(ShiftClockPhase(phase_shift=shift, clock=clock))
     # a Qblox sequencer updates a clock's phase at most once per grid interval
     schedule.add(IdlePulse(duration=QBLOX_TIMEGRID_INTERVAL))
     return schedule
@@ -176,7 +178,7 @@ def apply_calibration(device: QuantumDevice, backend_config: BackendConfig) -> N
         device: the quantum device that gate-level jobs compile against
         backend_config: the backend's config, with its calibration
     """
-    transmons: List[BasicTransmonElement] = []
+    transmons: List[ExtendedTransmon] = []
     edges: List[CouplerEdge] = []
     if backend_config.calibration_config is not None:
         calibration = DeviceCalibration.from_config(backend_config)
@@ -202,8 +204,7 @@ def apply_calibration(device: QuantumDevice, backend_config: BackendConfig) -> N
 
 
 def remove_elements(device: QuantumDevice) -> None:
-    """Closes the device's coupler edges and transmons, and takes them off it, so that
-    another instrument may take their names, as tergite_tuner's transmons do
+    """Closes the device's coupler edges and transmons, and takes them off it
 
     Args:
         device: the quantum device that gate-level jobs compile against
@@ -234,7 +235,7 @@ def get_frame_frequencies(device: QuantumDevice) -> Dict[str, float]:
         frequencies[f"{name}_drive"] = element.clock_freqs.f01()
         frequencies[f"{name}_readout"] = element.clock_freqs.readout()
     for name in device.edges():
-        frequencies[f"{name}_coupler"] = device.get_edge(name).cz_frequency()
+        frequencies[f"{name}_coupler"] = device.get_edge(name).get_cz_clock_frequency()
     return {
         name: float(frequency)
         for name, frequency in frequencies.items()
@@ -286,21 +287,21 @@ def get_mirrored_elements(
     return mirrored
 
 
-def _get_transmon(name: str) -> BasicTransmonElement:
+def _get_transmon(name: str) -> ExtendedTransmon:
     """Gets the transmon of the name that QCoDeS keeps, or else creates it; an instrument
-    of another type by that name, as a recalibration may leave, is closed first"""
+    of another type by that name is closed first"""
     try:
         instrument = Instrument.find_instrument(name)
     except KeyError:
-        return BasicTransmonElement(name)
-    if isinstance(instrument, BasicTransmonElement):
+        return ExtendedTransmon(name)
+    if isinstance(instrument, ExtendedTransmon):
         return instrument
     instrument.close()
-    return BasicTransmonElement(name)
+    return ExtendedTransmon(name)
 
 
 def _set_transmon(
-    transmon: BasicTransmonElement,
+    transmon: ExtendedTransmon,
     qubit: QubitCalibration,
     resonator: Optional[ResonatorCalibration],
 ) -> None:
@@ -330,7 +331,7 @@ def _set_transmon(
 
 def _set_elements(
     device: QuantumDevice,
-    transmons: List[BasicTransmonElement],
+    transmons: List[ExtendedTransmon],
     edges: List[CouplerEdge],
 ) -> None:
     """Makes the device hold the transmons and edges alone, in place of any instruments it
@@ -372,19 +373,19 @@ def _set_edge(
     and a constant part, and names its phase corrections by control and target"""
     rise = _get_value(coupler.cz_pulse_duration_rise)
     constant = _get_value(coupler.cz_pulse_duration_constant)
-    edge.cz_amplitude(_get_value(coupler.cz_pulse_amplitude))
-    edge.cz_duration(_to_timegrid(rise + constant))
+    edge.cz.square_amp(_get_value(coupler.cz_pulse_amplitude))
+    edge.cz.square_duration(_to_timegrid(rise + constant))
     edge.cz_wait(_to_timegrid(_get_value(coupler.cz_pulse_duration_before)))
-    edge.cz_frequency(_get_value(coupler.frequency))
+    edge.set_cz_clock_frequency(_get_value(coupler.frequency))
 
     control_phase = math.degrees(_get_value(coupler.control_rz_lambda))
     target_phase = math.degrees(_get_value(coupler.target_rz_lambda))
     if is_parent_control:
-        edge.parent_phase_correction(control_phase)
-        edge.child_phase_correction(target_phase)
+        edge.cz.parent_phase_correction(control_phase)
+        edge.cz.child_phase_correction(target_phase)
     else:
-        edge.parent_phase_correction(target_phase)
-        edge.child_phase_correction(control_phase)
+        edge.cz.parent_phase_correction(target_phase)
+        edge.cz.child_phase_correction(control_phase)
 
 
 def _is_parent_control(coupler: CouplerCalibration, parent_id: int) -> bool:

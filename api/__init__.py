@@ -37,7 +37,7 @@ _REF = "#/components/schemas/{model}"
 app = FastAPI(
     title="Backend Control Computer",
     description="Interfaces Quantum processor via REST API",
-    version="v2026.11.0-rc.15",
+    version="v2026.11.0-rc.16",
     lifespan=lifespan,
 )
 
