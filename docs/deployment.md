@@ -71,7 +71,7 @@ give each of them as an absolute path, as `bcc-provision` writes them: `BCC_STOR
 
 | Command | Runs |
 | --- | --- |
-| `bcc start` (the default) | the API, a heavy worker per device and `--light-workers` light workers (default 1); stops them all if any stops |
+| `bcc start` (the default) | the API, a heavy worker per device and `--light-workers` light workers (default 1); restarts a worker that stops alone, and stops them all if the API stops |
 | `bcc serve` | the API alone |
 | `bcc worker --kind heavy` / `--kind light` | one worker alone |
 

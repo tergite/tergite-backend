@@ -7,6 +7,11 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed `bcc start` stopping every device when one worker stopped or got stuck: it now restarts that worker alone,
+  after a delay doubling from 10 s to 5 minutes, and only the API stopping restarts the whole service
+
 ## [2026.11.0-rc.17] - 2026-11-25
 
 ### Fixed
