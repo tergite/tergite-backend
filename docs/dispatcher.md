@@ -61,7 +61,7 @@ anything to do.
 ```mermaid
 flowchart TD
     start([next pass]) --> dev{{for each device, from the one after<br/>the last that ran something}}
-    dev --> kept[send MSS the device's kept events]
+    dev --> kept[send MSS the device's kept events; a heavy worker<br/>reconnects its device if MSS dropped it]
     kept --> overdue[fail the device's jobs whose working stage<br/>is older than its timeout: their worker died]
     overdue --> light{light worker?}
     light -- yes --> post[claim the oldest PST_PROC_Q job<br/>and postprocess it]

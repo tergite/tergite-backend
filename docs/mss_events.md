@@ -48,7 +48,7 @@ flowchart LR
     end
     MSS["MSS<br/>/devices/ws/loke"]
     API -. "socket, opened on a switch" .-> MSS
-    Heavy -- "socket, opened at start" --> MSS
+    Heavy -- "socket, opened at start, kept open" --> MSS
     Light1 -- "socket, opened at first results" --> MSS
     Light2 -- "socket" --> MSS
 ```
@@ -58,6 +58,10 @@ flowchart LR
   them all; they do not displace each other.
 - **Opened lazily**, on the first event. The library pings every 20 s and drops a connection
   whose ping goes unanswered for 20 s. The next event reconnects.
+- **Kept open by the heavy worker.** Each pass of its loop reopens its device's socket if it
+  has closed, as when MSS restarts, so that MSS counts the device online again within about
+  `BCC_MSS_MAX_RECONNECTION_DELAY`, or once a job or recalibration the worker is busy with
+  ends. Its attempts follow the kept events' (below).
 - **The URL** is `BCC_MSS_DEVICE_EVENTS_ENDPOINT`. By default it is `ws://` (or `wss://` for an
   `https` MSS) on the host and port of `BCC_MSS_MACHINE_ROOT_URL`, path `/devices/ws/<prefix>`.
 - **The handshake is signed** with BCC's private key (`BCC_PRIVATE_KEY_FILE`). See

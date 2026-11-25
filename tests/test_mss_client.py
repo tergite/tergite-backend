@@ -63,6 +63,31 @@ def test_event_whose_connection_dropped_before_its_reply_is_resent(mock_mss):
     ] == [[event.id], [event.id]]
 
 
+def test_an_open_connection_is_kept(mock_mss):
+    client = get_mss_client()
+
+    are_connected = [client.ensure_connected(), client.ensure_connected()]
+
+    assert are_connected == [True, True]
+    assert len(mock_mss.connections) == 1
+
+
+def test_a_connection_mss_dropped_is_reopened_once_mss_is_back(mock_mss):
+    client = get_mss_client()
+
+    client.ensure_connected()
+    mock_mss.is_unreachable = True
+    is_connected_while_down = client.ensure_connected()
+    mock_mss.is_unreachable = False
+    is_connected = client.ensure_connected()
+
+    assert (is_connected_while_down, is_connected) == (False, True)
+    assert [connection.state.name for connection in mock_mss.connections] == [
+        "CLOSED",
+        "OPEN",
+    ]
+
+
 def test_connection_signed_with_another_key_is_refused(mock_mss):
     client = get_mss_client(private_key_file=TEST_MSS_PRIVATE_KEY_PATH)
 

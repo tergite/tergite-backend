@@ -14,13 +14,16 @@
 import threading
 import time
 from types import SimpleNamespace
+from typing import Optional
 
 from sqlmodel import Session, col, select
 
+from services.external.mss.service import MssClient
 from services.scheduler import dispatcher
 from services.scheduler.dispatcher import Dispatcher, schedule_recalibration
 from services.scheduler.dtos import RecalibrationStatus
 from services.scheduler.store import RecalibrationRow
+from tests.utils.mss import get_mss_client
 from utils.datetime import get_utc_now
 from utils.sql_db import get_sql_engine, migrate_sql_db
 
@@ -103,6 +106,58 @@ def test_a_pass_sweeps_the_devices_expired_mss_nonces(mocker):
     sweep.assert_called_with(device.bookings_db)
 
 
+def test_a_heavy_worker_reconnects_its_device_once_mss_is_back(mocker, mock_mss):
+    """MSS counts a device online only while it has a connection, and an idle device has
+    no event that would reopen it"""
+    _skip_the_device_work(mocker)
+    device = _get_device("alpha", mss_client=get_mss_client())
+    worker = Dispatcher(
+        {"alpha": device}, should_run_heavy=True, should_run_light=False
+    )
+
+    worker.run(is_burst=True)
+    mock_mss.is_unreachable = True
+    mock_mss.is_unreachable = False
+    worker.run(is_burst=True)
+
+    assert [connection.state.name for connection in mock_mss.connections] == [
+        "CLOSED",
+        "OPEN",
+    ]
+
+
+def test_a_light_worker_leaves_the_connection_to_the_heavy_worker(mocker, mock_mss):
+    _skip_the_device_work(mocker)
+    device = _get_device("alpha", mss_client=get_mss_client())
+
+    Dispatcher({"alpha": device}, should_run_heavy=False, should_run_light=True).run(
+        is_burst=True
+    )
+
+    assert mock_mss.connections == []
+
+
+def test_a_heavy_worker_that_cannot_reach_mss_waits_before_trying_again(
+    mocker, mock_mss
+):
+    _skip_the_device_work(mocker)
+    now = mocker.patch.object(dispatcher.time, "monotonic", return_value=100.0)
+    device = _get_device("alpha", mss_client=get_mss_client())
+    worker = Dispatcher(
+        {"alpha": device}, should_run_heavy=True, should_run_light=False
+    )
+
+    mock_mss.is_unreachable = True
+    worker.run(is_burst=True)
+    mock_mss.is_unreachable = False
+    worker.run(is_burst=True)
+    connections_within_the_delay = len(mock_mss.connections)
+    now.return_value = 101.5
+    worker.run(is_burst=True)
+
+    assert (connections_within_the_delay, len(mock_mss.connections)) == (0, 1)
+
+
 def test_concurrent_schedulings_leave_one_recalibration_scheduled(tmp_path, mocker):
     """Two would each repeat"""
     db_url = f"sqlite:///{tmp_path}/bcc.db"
@@ -137,7 +192,24 @@ def test_concurrent_schedulings_leave_one_recalibration_scheduled(tmp_path, mock
     assert len(scheduled) == 1
 
 
-def _get_device(name: str, max_worker_wait_time: float = 5) -> SimpleNamespace:
+def _skip_the_device_work(mocker) -> None:
+    """Leaves a pass nothing to do but reach MSS"""
+    mocker.patch.object(dispatcher, "send_kept_mss_events", return_value=True)
+    mocker.patch.object(dispatcher, "fail_overdue_jobs")
+    mocker.patch.object(dispatcher, "fail_jobs_queued_too_long")
+    mocker.patch.object(dispatcher, "delete_expired_jobs")
+    mocker.patch.object(dispatcher, "delete_expired_recalibrations")
+    mocker.patch.object(dispatcher, "delete_expired_mss_nonces")
+    mocker.patch.object(dispatcher, "is_offline", return_value=False)
+    mocker.patch.object(dispatcher, "run_next_postprocessing", return_value=False)
+    mocker.patch.object(dispatcher, "run_next_execution", return_value=False)
+    mocker.patch.object(dispatcher, "run_next_preprocessing", return_value=False)
+    mocker.patch.object(dispatcher, "run_due_recalibration", return_value=False)
+
+
+def _get_device(
+    name: str, max_worker_wait_time: float = 5, mss_client: Optional[MssClient] = None
+) -> SimpleNamespace:
     return SimpleNamespace(
         settings=SimpleNamespace(
             default_prefix=name,
@@ -146,5 +218,5 @@ def _get_device(name: str, max_worker_wait_time: float = 5) -> SimpleNamespace:
             max_worker_wait_time=max_worker_wait_time,
         ),
         bookings_db=object(),
-        mss_client=None,
+        mss_client=mss_client,
     )
