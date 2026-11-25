@@ -17,10 +17,11 @@ import os
 import signal
 import sys
 import threading
+import time
 import urllib.request
 from multiprocessing.connection import wait
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 import uvicorn
 
@@ -33,6 +34,10 @@ DEADLINE_CHECK_SECONDS = 5.0
 # how long the API has to answer each /health, and how many in a row it may miss
 HEALTH_CHECK_TIMEOUT_SECONDS = 5.0
 HEALTH_CHECK_MAX_MISSES = 3
+# the first delay before restarting a worker that stopped, doubled for each stop in a row up
+# to the most; a worker that ran for the most has not stopped in a row
+WORKER_RESTART_MIN_SECONDS = 10.0
+WORKER_RESTART_MAX_SECONDS = 300.0
 
 
 def main() -> None:
@@ -53,112 +58,111 @@ def _start(
     env_files: list[str],
     workers: int | None,
 ) -> None:
-    """Runs the API and the workers as child processes, stopping them all when any stops,
-    so that the service manager restarts the backend whole. The children start the
-    platform's way: macOS cannot fork a process that has loaded its frameworks."""
+    """Runs the API and the workers as child processes, restarting a worker alone when it
+    stops, and stopping them all when the API stops, so that the service manager restarts
+    the backend whole. The children start the platform's way: macOS cannot fork a process
+    that has loaded its frameworks."""
     import settings
 
-    worker_deadlines = _get_worker_processes(
-        env_files, devices=settings.get_device_names(), light_workers=light_workers
+    # a light worker loads every device, so the longest any of them allows
+    start_seconds = max(
+        settings.get_device_settings(device).max_worker_start_time
+        for device in settings.get_device_names()
+    )
+    supervised_workers = _get_workers(
+        env_files,
+        devices=settings.get_device_names(),
+        light_workers=light_workers,
+        start_seconds=start_seconds,
     )
     api_process = multiprocessing.Process(
         target=_serve,
         args=(host, port, forwarded_allow_ips, env_files, False, workers),
         name="api",
     )
-    # a light worker loads every device, so the longest any of them allows
-    start_seconds = max(
-        settings.get_device_settings(device).max_worker_start_time
-        for device in settings.get_device_names()
-    )
-    _start_processes(worker_deadlines, start_seconds=start_seconds)
+    for worker in supervised_workers:
+        worker.start()
     api_process.start()
-    processes = [*worker_deadlines, api_process]
 
     # after the children start, which keep the handlers uvicorn and the workers install
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     api_health = ApiHealth(
         api_process, url=f"http://{_get_loopback_host(host)}:{port}/health"
     )
-    stopped = _wait_for_first_stop(
-        processes, deadlines=worker_deadlines, api_health=api_health
-    )
+    stopped = _supervise(supervised_workers, api_health=api_health)
     sys.exit(
         f"bcc: the {stopped.name} process stopped with exit code {stopped.exitcode}"
     )
 
 
-def _get_worker_processes(
-    env_files: list[str], devices: list[str], light_workers: int
-) -> dict[multiprocessing.Process, "WorkerDeadline"]:
-    """Gets the processes, not yet started, of a heavy worker for each device and of the
-    light workers, each with the deadline it sets itself"""
-    from services.scheduler import WorkerDeadline
+def _get_workers(
+    env_files: list[str], devices: list[str], light_workers: int, start_seconds: float
+) -> list["SupervisedWorker"]:
+    """Gets the workers, not yet started, a heavy worker for each device and the light workers
 
-    deadlines = {}
-    for device in devices:
-        deadline = WorkerDeadline()
-        process = multiprocessing.Process(
-            target=_run_worker,
-            args=("heavy", env_files, device, deadline),
-            name=f"heavy worker of {device}",
-        )
-        deadlines[process] = deadline
-    for number in range(1, light_workers + 1):
-        deadline = WorkerDeadline()
-        process = multiprocessing.Process(
-            target=_run_worker,
-            args=("light", env_files, None, deadline),
-            name=f"light worker {number}",
-        )
-        deadlines[process] = deadline
-    return deadlines
-
-
-def _start_processes(
-    deadlines: dict[multiprocessing.Process, "WorkerDeadline"], start_seconds: float
-) -> None:
-    """Starts the workers, each with the deadline of its start-up, by which its first pass is
-    to set one itself; 0 seconds are no limit"""
-    for process, deadline in deadlines.items():
-        deadline.set_in(start_seconds if start_seconds > 0 else math.inf)
-        process.start()
-
-
-def _wait_for_first_stop(
-    processes: list[multiprocessing.Process],
-    deadlines: dict[multiprocessing.Process, "WorkerDeadline"],
-    api_health: Optional["ApiHealth"] = None,
-) -> multiprocessing.Process:
-    """Waits for any of the processes to stop, or a worker to pass its deadline, or the API to
-    stop answering its health check, which it kills, as one stuck where no signal handler runs
-    would not stop otherwise; then stops the rest
+    Args:
+        env_files: the env files of the devices
+        devices: the names of the devices
+        light_workers: the number of light workers
+        start_seconds: the seconds each worker may take to start; 0 is no limit
 
     Returns:
-        the first that stopped, or the one killed
+        the heavy workers, in the devices' order, then the light workers
+    """
+    workers = [
+        SupervisedWorker(
+            f"heavy worker of {device}",
+            target=_run_worker,
+            args=("heavy", env_files, device),
+            start_seconds=start_seconds,
+        )
+        for device in devices
+    ]
+    workers.extend(
+        SupervisedWorker(
+            f"light worker {number}",
+            target=_run_worker,
+            args=("light", env_files, None),
+            start_seconds=start_seconds,
+        )
+        for number in range(1, light_workers + 1)
+    )
+    return workers
+
+
+def _supervise(
+    workers: list["SupervisedWorker"], api_health: Optional["ApiHealth"] = None
+) -> multiprocessing.Process:
+    """Watches the started workers and the API until the API stops, then stops the workers.
+
+    A worker that stops, or passes its deadline, which it kills, as one stuck where no signal
+    handler runs would not stop otherwise, is restarted alone after its back-off. The API is
+    killed once it stops answering its health check. systemd's watchdog is fed on every check
+    that finds the API alive, backing-off workers or not.
+
+    Args:
+        workers: the workers, started
+        api_health: the started API's health check; default: none, for no API
+
+    Returns:
+        the API's process, once it stopped or was killed
     """
     from utils.systemd import notify_systemd
 
     try:
         while True:
-            wait(
-                [process.sentinel for process in processes],
-                timeout=DEADLINE_CHECK_SECONDS,
-            )
-            for process in processes:
-                if not process.is_alive():
-                    return process
-            for process, deadline in deadlines.items():
-                seconds_past = -deadline.get_seconds_left()
-                if seconds_past > 0:
-                    print(
-                        f"bcc: the {process.name} process is {seconds_past:.0f}s past"
-                        " its deadline, so stuck; killing it",
-                        flush=True,
-                    )
-                    process.kill()
-                    process.join()
-                    return process
+            for worker in workers:
+                worker.restart_if_due()
+            sentinels = [
+                worker.process.sentinel for worker in workers if worker.is_running()
+            ]
+            if api_health is not None:
+                sentinels.append(api_health.process.sentinel)
+            wait(sentinels, timeout=DEADLINE_CHECK_SECONDS)
+            if api_health is not None and not api_health.process.is_alive():
+                return api_health.process
+            for worker in workers:
+                worker.check()
             if api_health is not None and api_health.is_unresponsive():
                 print(
                     f"bcc: the {api_health.process.name} process missed"
@@ -169,10 +173,12 @@ def _wait_for_first_stop(
                 api_health.process.kill()
                 api_health.process.join()
                 return api_health.process
-            # every child on time, for a unit with WatchdogSec, which restarts a bcc start
-            # that hangs itself
+            # for a unit with WatchdogSec, which restarts a bcc start that hangs itself
             notify_systemd("WATCHDOG=1")
     finally:
+        processes = [worker.process for worker in workers if worker.is_running()]
+        if api_health is not None:
+            processes.append(api_health.process)
         for process in processes:
             process.terminate()
         for process in processes:
@@ -390,6 +396,118 @@ def _with_default_command(arguments: list[str]) -> list[str]:
     if {"-h", "--help", *COMMANDS}.intersection(arguments):
         return arguments
     return ["start", *arguments]
+
+
+class RestartBackOff:
+    """The delays before restarting a worker that keeps stopping: from the least, doubling
+    with each stop in a row up to the most"""
+
+    def __init__(self, min_seconds: float, max_seconds: float):
+        """
+        Args:
+            min_seconds: the first delay
+            max_seconds: the longest delay, and the run after which a stop is not in a row
+        """
+        self._min_seconds = min_seconds
+        self._max_seconds = max_seconds
+        self._next_seconds = min_seconds
+
+    def get_delay(self, run_seconds: float) -> float:
+        """Gets the delay before restarting a worker that stopped, which doubles the next
+
+        Args:
+            run_seconds: the seconds the worker ran before it stopped
+
+        Returns:
+            the seconds to wait; the least again after a run of the most or longer
+        """
+        if run_seconds >= self._max_seconds:
+            self._next_seconds = self._min_seconds
+        delay = self._next_seconds
+        self._next_seconds = min(delay * 2, self._max_seconds)
+        return delay
+
+
+class SupervisedWorker:
+    """A worker bcc start runs, restarted alone with its own back-off when it stops"""
+
+    def __init__(
+        self,
+        name: str,
+        target: Callable[..., Any],
+        args: tuple,
+        start_seconds: float,
+    ):
+        """
+        Args:
+            name: the name of its process
+            target: what its process runs, given the args and then its deadline
+            args: the arguments of the target
+            start_seconds: the seconds it may take to start, until it sets its deadline
+                itself; 0 is no limit
+        """
+        from services.scheduler import WorkerDeadline
+
+        self.name = name
+        self.deadline = WorkerDeadline()
+        self.process: Optional[multiprocessing.Process] = None
+        self._target = target
+        self._args = args
+        self._start_seconds = start_seconds
+        self._back_off = RestartBackOff(
+            WORKER_RESTART_MIN_SECONDS, WORKER_RESTART_MAX_SECONDS
+        )
+        self._started_at = 0.0
+        self._restart_at: Optional[float] = None
+
+    def start(self) -> None:
+        """Starts a new process of the worker, with the deadline of its start-up"""
+        self.deadline.set_in(
+            self._start_seconds if self._start_seconds > 0 else math.inf
+        )
+        self.process = multiprocessing.Process(
+            target=self._target, args=(*self._args, self.deadline), name=self.name
+        )
+        self.process.start()
+        self._started_at = time.monotonic()
+        self._restart_at = None
+
+    def is_running(self) -> bool:
+        """Checks whether it is started and not waiting to restart
+
+        Returns:
+            True if its process was started and not yet found stopped
+        """
+        return self.process is not None and self._restart_at is None
+
+    def check(self) -> None:
+        """Kills the worker if it is past its deadline, and, if it has stopped, sets when it
+        is to restart"""
+        if not self.is_running():
+            return
+        seconds_past = -self.deadline.get_seconds_left()
+        if self.process.is_alive() and seconds_past > 0:
+            print(
+                f"bcc: the {self.name} process is {seconds_past:.0f}s past its"
+                " deadline, so stuck; killing it",
+                flush=True,
+            )
+            self.process.kill()
+            self.process.join()
+        if self.process.is_alive():
+            return
+        delay = self._back_off.get_delay(time.monotonic() - self._started_at)
+        self._restart_at = time.monotonic() + delay
+        print(
+            f"bcc: the {self.name} process stopped with exit code"
+            f" {self.process.exitcode}; restarting it in {delay:g}s",
+            flush=True,
+        )
+
+    def restart_if_due(self) -> None:
+        """Starts the worker again if it stopped and its back-off has passed"""
+        if self._restart_at is not None and time.monotonic() >= self._restart_at:
+            self.start()
 
 
 class ApiHealth:

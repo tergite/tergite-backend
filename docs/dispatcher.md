@@ -196,8 +196,9 @@ current stage instead of waiting out its timeout.
 | Problem | What catches it |
 | --- | --- |
 | A stage runs too long | A `SIGALRM` timer of `BCC_MAX_PREPROCESSING_TIME`, `BCC_MAX_EXECUTION_TIME` or `BCC_MAX_POSTPROCESSING_TIME` fails the job. 0 means no limit. |
-| A worker is stuck in a call that never returns, so `SIGALRM` never fires | `bcc start` kills the worker when it passes its deadline. |
-| The API's event loop hangs | `bcc start` kills the API after 3 missed `/health` checks in a row. |
+| A worker is stuck in a call that never returns, so `SIGALRM` never fires | `bcc start` kills the worker when it passes its deadline, and restarts it alone. |
+| A worker stops | `bcc start` restarts it alone, after 10 s, doubling up to 5 minutes while it keeps stopping. |
+| The API's event loop hangs | `bcc start` kills the API after 3 missed `/health` checks in a row, and stops the workers for systemd to restart the backend. |
 | `bcc start` itself hangs | systemd's watchdog (`WatchdogSec=60s` in `bcc@.service`) restarts it. |
 | A worker died mid-stage | The next pass of any worker fails the job once its working stage is older than that stage's limit (`fail_overdue_jobs`). |
 | A job waits in `EXEC_Q` too long | Each pass fails jobs older than `BCC_MAX_EXECUTION_QUEUE_TIME` (a day by default; `fail_jobs_queued_too_long`). |
@@ -215,12 +216,24 @@ every 5 s (`DEADLINE_CHECK_SECONDS` in `main.py`). The worker moves its deadline
   (10 minutes by default).
 
 A worker past its deadline is killed with `SIGKILL`, since its `SIGTERM` handler could not
-run. `bcc start` then stops the other processes and the service manager restarts the whole
-backend. The killed worker's job is later failed as overdue.
+run. `bcc start` then restarts it alone, as it does a worker that stopped, after its back-off:
+10 s, doubled for each stop in a row up to 5 minutes, and 10 s again after a run of 5
+minutes (`WORKER_RESTART_MIN_SECONDS` and `WORKER_RESTART_MAX_SECONDS` in `main.py`). The
+killed worker's job is later failed as overdue.
 
-`bcc start` notifies systemd's watchdog (`WATCHDOG=1`, in `utils/systemd.py`) only when every
-child is on time. A worker run alone as a unit's main process notifies the watchdog itself,
-from a thread, while its deadline holds.
+`bcc start` notifies systemd's watchdog (`WATCHDOG=1`, in `utils/systemd.py`) on every check
+that finds the API running, a worker waiting to restart or not, so the watchdog restarts the
+backend only when `bcc start` itself hangs. A worker run alone as a unit's main process
+notifies the watchdog itself, from a thread, while its deadline holds.
+
+### While a device's heavy worker is down
+
+- The API still takes the device's jobs, bookings and recalibrations. Its wake-ups reach no
+  one, and the jobs wait in `PRE_PROC_Q` or `EXEC_Q`, which MSS sees as `pending`.
+- The light workers go on postprocessing the device's executed jobs, and fail its job whose
+  worker stopped mid-stage once that stage's limit passes, as `timed out`.
+- The restarted heavy worker fails the recalibration its predecessor left `started`, then
+  takes the waiting jobs on its first pass.
 
 ## Cancelling and deleting a job
 

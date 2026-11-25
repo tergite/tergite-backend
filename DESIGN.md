@@ -140,8 +140,7 @@ Imports run one way: `api → services → libs`, with `utils` usable by all.
 
 ### Processes
 
-`bcc start` runs these as child processes, and stops them all if any stops, so the service
-manager restarts the backend as a whole:
+`bcc start` runs these as child processes:
 
 | Process | Does |
 | --- | --- |
@@ -149,7 +148,11 @@ manager restarts the backend as a whole:
 | Heavy worker, one per device | preprocessing, execution and recalibration: the work that needs the instruments |
 | Light workers | postprocessing for every device: the work that does not |
 
-`bcc start` also kills a worker or API that is stuck, then restarts everything. See
+A worker that stops, or that `bcc start` kills as stuck, is restarted alone, after a delay
+that doubles from 10 s up to 5 minutes while it keeps stopping, so one device's failing heavy
+worker leaves the other devices running. The API stopping, or stuck, stops them all, so the
+service manager restarts the backend as a whole: the API serves every device, so none is
+reachable without it, and systemd then shows, and limits, a backend that keeps failing. See
 [docs/dispatcher.md](docs/dispatcher.md#timeouts-and-stuck-processes).
 
 ### Startup

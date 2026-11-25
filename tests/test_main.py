@@ -13,8 +13,10 @@
 
 import http.server
 import multiprocessing
+import os
 import signal
 import socket
+import sys
 import time
 
 import pytest
@@ -78,58 +80,107 @@ def test_start_is_the_command_where_none_is_named(arguments, expected):
 
 
 def test_each_device_gets_a_heavy_worker_and_shares_the_light_ones():
-    processes = main._get_worker_processes(
-        ["a.env"], devices=["Alpha", "Beta"], light_workers=2
+    workers = main._get_workers(
+        ["a.env"], devices=["Alpha", "Beta"], light_workers=2, start_seconds=60
     )
 
-    assert [process.name for process in processes] == [
+    assert [worker.name for worker in workers] == [
         "heavy worker of Alpha",
         "heavy worker of Beta",
         "light worker 1",
         "light worker 2",
     ]
-    assert all(process.pid is None for process in processes)
+    assert all(worker.process is None for worker in workers)
+
+
+def test_restart_back_off_doubles_up_to_its_most():
+    back_off = main.RestartBackOff(min_seconds=1, max_seconds=5)
+
+    delays = [back_off.get_delay(run_seconds=0) for _ in range(5)]
+
+    assert delays == [1, 2, 4, 5, 5]
+
+
+def test_restart_back_off_starts_over_after_a_long_run():
+    back_off = main.RestartBackOff(min_seconds=1, max_seconds=5)
+    for _ in range(3):
+        back_off.get_delay(run_seconds=0)
+
+    assert (back_off.get_delay(run_seconds=5), back_off.get_delay(run_seconds=0)) == (
+        1,
+        2,
+    )
 
 
 @pytest.mark.timeout(60)
-def test_a_worker_past_its_deadline_is_killed_and_stops_the_rest(started_processes):
+def test_a_stopped_worker_is_restarted_alone_as_the_others_keep_running(
+    monkeypatch, tmp_path, started_processes
+):
+    _speed_up_supervision(monkeypatch, restart_seconds=(0.2, 0.4))
+    failing = main.SupervisedWorker(
+        "heavy worker of Alpha",
+        target=_record_start_then_fail,
+        args=(str(tmp_path / "starts"),),
+        start_seconds=60,
+    )
+    serving = main.SupervisedWorker(
+        "heavy worker of Beta", target=_wait_forever, args=(), start_seconds=60
+    )
+    api = _start_api_stopping_in(6, started_processes)
+    for worker in (failing, serving):
+        worker.start()
+    serving_process = serving.process
+    started_processes.extend([failing.process, serving_process])
+
+    stopped = main._supervise([failing, serving], api_health=api)
+
+    assert stopped is api.process
+    assert len((tmp_path / "starts").read_text().splitlines()) >= 3
+    assert serving.process is serving_process
+    assert serving_process.exitcode == -signal.SIGTERM
+
+
+@pytest.mark.timeout(60)
+def test_a_worker_past_its_deadline_is_killed_and_restarted(
+    monkeypatch, tmp_path, started_processes
+):
     """A worker stuck where no signal handler runs is killed, as SIGTERM would not stop it"""
-    stuck_deadline = WorkerDeadline()
-    stuck = multiprocessing.Process(
-        target=_get_stuck,
-        args=(stuck_deadline,),
-        name="heavy worker of Alpha",
+    _speed_up_supervision(monkeypatch, restart_seconds=(0.2, 0.2))
+    stuck = main.SupervisedWorker(
+        "heavy worker of Alpha",
+        target=_get_stuck_once,
+        args=(str(tmp_path / "starts"),),
+        start_seconds=60,
     )
-    idle = multiprocessing.Process(target=_wait_forever, name="light worker 1")
-    started_processes.extend([stuck, idle])
-    for process in (stuck, idle):
-        process.start()
+    api = _start_api_stopping_in(3, started_processes)
+    stuck.start()
+    first_process = stuck.process
+    started_processes.append(first_process)
 
-    stopped = main._wait_for_first_stop(
-        [stuck, idle], deadlines={stuck: stuck_deadline, idle: WorkerDeadline()}
-    )
+    main._supervise([stuck], api_health=api)
+    started_processes.append(stuck.process)
 
-    assert stopped is stuck
-    assert stuck.exitcode == -signal.SIGKILL
-    assert not idle.is_alive()
+    assert first_process.exitcode == -signal.SIGKILL
+    assert stuck.process is not first_process
+    assert len((tmp_path / "starts").read_text().splitlines()) >= 2
 
 
 @pytest.mark.timeout(60)
 def test_a_worker_stuck_before_its_first_pass_is_killed_at_its_start_up_deadline(
-    started_processes,
+    monkeypatch, started_processes
 ):
     """As connecting to the clusters may hang, before the worker sets a deadline itself"""
-    deadline = WorkerDeadline()
-    starting = multiprocessing.Process(
-        target=_wait_forever, name="heavy worker of Alpha"
+    _speed_up_supervision(monkeypatch, restart_seconds=(60, 60))
+    starting = main.SupervisedWorker(
+        "heavy worker of Alpha", target=_wait_forever, args=(), start_seconds=0.5
     )
+    api = _start_api_stopping_in(2, started_processes)
+    starting.start()
+    started_processes.append(starting.process)
 
-    started_processes.append(starting)
-    main._start_processes({starting: deadline}, start_seconds=0.5)
-    stopped = main._wait_for_first_stop([starting], deadlines={starting: deadline})
+    main._supervise([starting], api_health=api)
 
-    assert stopped is starting
-    assert starting.exitcode == -signal.SIGKILL
+    assert starting.process.exitcode == -signal.SIGKILL
 
 
 @pytest.mark.timeout(60)
@@ -145,9 +196,8 @@ def test_an_api_that_stops_answering_its_health_check_is_killed(
     started_processes.append(api)
     api.start()
 
-    stopped = main._wait_for_first_stop(
-        [api],
-        deadlines={},
+    stopped = main._supervise(
+        [],
         api_health=main.ApiHealth(
             api, url=f"http://127.0.0.1:{port}/health", timeout=0.2
         ),
@@ -158,19 +208,27 @@ def test_an_api_that_stops_answering_its_health_check_is_killed(
 
 
 @pytest.mark.timeout(60)
-def test_systemd_is_told_bcc_start_is_alive_while_every_child_is_on_time(
-    monkeypatch, notify_socket, started_processes
+def test_systemd_is_told_bcc_start_is_alive_while_a_worker_backs_off(
+    monkeypatch, tmp_path, notify_socket, started_processes
 ):
-    monkeypatch.setattr(main, "DEADLINE_CHECK_SECONDS", 0.2)
-    deadline = WorkerDeadline()
-    deadline.set_in(60)
-    worker = multiprocessing.Process(target=_wait_then_stop, args=(1,), name="worker")
-    started_processes.append(worker)
-    worker.start()
+    """So that one device's failing worker does not get the whole service restarted"""
+    _speed_up_supervision(monkeypatch, restart_seconds=(60, 60))
+    failing = main.SupervisedWorker(
+        "heavy worker of Alpha",
+        target=_record_start_then_fail,
+        args=(str(tmp_path / "starts"),),
+        start_seconds=60,
+    )
+    api = _start_api_stopping_in(2, started_processes)
+    failing.start()
+    started_processes.append(failing.process)
 
-    main._wait_for_first_stop([worker], deadlines={worker: deadline})
+    main._supervise([failing], api_health=api)
+    notifications = _receive_all(notify_socket)
 
-    assert notify_socket.recv(64) == b"WATCHDOG=1"
+    assert not failing.is_running()
+    assert len(notifications) >= 3
+    assert set(notifications) == {b"WATCHDOG=1"}
 
 
 def test_a_lone_worker_under_a_watchdog_keeps_it_fed_within_its_start_up_deadline(
@@ -179,29 +237,64 @@ def test_a_lone_worker_under_a_watchdog_keeps_it_fed_within_its_start_up_deadlin
     deadline = main._start_own_watchdog(watchdog_seconds=0.2, start_seconds=0.5)
 
     time.sleep(1)
-    fed = []
-    while True:
-        try:
-            fed.append(notify_socket.recv(64))
-        except TimeoutError:
-            break
+    fed = _receive_all(notify_socket)
 
     assert deadline.get_seconds_left() < 0
     assert 3 <= len(fed) <= 8
+
+
+def _speed_up_supervision(monkeypatch, restart_seconds: tuple[float, float]) -> None:
+    """Checks the workers every 0.1 s, restarting them after the least and most seconds"""
+    monkeypatch.setattr(main, "DEADLINE_CHECK_SECONDS", 0.1)
+    monkeypatch.setattr(main, "WORKER_RESTART_MIN_SECONDS", restart_seconds[0])
+    monkeypatch.setattr(main, "WORKER_RESTART_MAX_SECONDS", restart_seconds[1])
+
+
+def _start_api_stopping_in(seconds: float, started_processes: list) -> main.ApiHealth:
+    """Starts a stand-in for the API that stops after the seconds, whose health check, at a
+    port nothing answers on, never counts a miss"""
+    api = multiprocessing.Process(target=_wait_then_stop, args=(seconds,), name="api")
+    started_processes.append(api)
+    api.start()
+    return main.ApiHealth(
+        api, url=f"http://127.0.0.1:{_get_free_port()}/health", timeout=0.1
+    )
+
+
+def _receive_all(receiver: socket.socket) -> list[bytes]:
+    """Receives the datagrams waiting on the socket"""
+    received = []
+    while True:
+        try:
+            received.append(receiver.recv(64))
+        except TimeoutError:
+            return received
 
 
 def _wait_then_stop(seconds: float) -> None:
     time.sleep(seconds)
 
 
-def _get_stuck(deadline: WorkerDeadline) -> None:
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    deadline.set_in(0.5)
+def _record_start_then_fail(path: str, deadline: WorkerDeadline) -> None:
+    with open(path, "a") as starts:
+        starts.write("started\n")
+    sys.exit(1)
+
+
+def _get_stuck_once(path: str, deadline: WorkerDeadline) -> None:
+    """Gets stuck past its deadline, ignoring SIGTERM, the first time it starts, and from
+    then on waits as a worker that stops on SIGTERM"""
+    is_first_start = not os.path.exists(path)
+    with open(path, "a") as starts:
+        starts.write("started\n")
+    if is_first_start:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        deadline.set_in(0.5)
     while True:
         time.sleep(1)
 
 
-def _wait_forever() -> None:
+def _wait_forever(deadline: WorkerDeadline | None = None) -> None:
     while True:
         time.sleep(1)
 
