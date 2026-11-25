@@ -19,7 +19,7 @@ from contextlib import suppress
 from typing import Any, Callable, Optional, Self, TypeVar, cast
 
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
-from websockets import ConnectionClosed, WebSocketException
+from websockets import ConnectionClosed, State, WebSocketException
 from websockets.sync.client import ClientConnection, connect
 
 from utils.config import DeviceSettings
@@ -102,6 +102,24 @@ class MssClient:
     def response_timeout(self) -> float:
         """the seconds an event may take to be answered, reconnections included"""
         return self._response_timeout
+
+    def ensure_connected(self) -> bool:
+        """Opens a connection to MSS unless one is open, trying once: MSS counts the device
+        online only while it has a connection, which nothing else reopens until the device
+        has an event to send
+
+        Returns:
+            whether a connection to MSS is open
+        """
+        if self._client is not None and self._client.state is State.OPEN:
+            return True
+        self.close()
+        try:
+            self._client = self.__connect()
+        except (WebSocketException, OSError):
+            self._client = None
+            return False
+        return True
 
     def __connect(self, **kwargs: Any) -> ClientConnection:
         """Connects to MSS returning a new connection

@@ -178,7 +178,7 @@ class Dispatcher:
             self._deadline.set_in(
                 device.settings.mss_response_timeout + _DEADLINE_MARGIN_SECONDS
             )
-        self._send_kept_mss_events(device)
+        self._sync_with_mss(device)
         fail_overdue_jobs(device)
         fail_jobs_queued_too_long(device)
         delete_expired_mss_nonces(device.bookings_db)
@@ -201,16 +201,19 @@ class Dispatcher:
             or run_due_recalibration(device, self._deadline)
         )
 
-    def _send_kept_mss_events(self, device: DeviceResources) -> None:
-        """Sends MSS the device's kept events, trying one connection, and after a failure
-        not again for the longest reconnection delay, so that an unreachable MSS costs the
-        worker little"""
+    def _sync_with_mss(self, device: DeviceResources) -> None:
+        """Sends MSS the device's kept events and, from its heavy worker, keeps it connected
+        so that MSS counts it online, as after MSS restarts; tries one connection, and after
+        a failure not again for the longest reconnection delay, so that an unreachable MSS
+        costs the worker little"""
         device_name = device.settings.default_prefix
         if time.monotonic() < self._mss_retry_times.get(device_name, 0.0):
             return
         is_reached = send_kept_mss_events(
             device.bookings_db, device.mss_client, max_reconnections=0
         )
+        if is_reached and self._should_run_heavy:
+            is_reached = device.mss_client.ensure_connected()
         if not is_reached:
             self._mss_retry_times[device_name] = (
                 time.monotonic() + device.settings.mss_max_reconnection_delay

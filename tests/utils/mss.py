@@ -36,7 +36,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from pytest_mock import MockerFixture
-from websockets import ClientProtocol, HeadersLike
+from websockets import ClientProtocol, HeadersLike, State
 from websockets.frames import CloseCode
 from websockets.http11 import USER_AGENT
 from websockets.sync.client import ClientConnection
@@ -199,6 +199,11 @@ class MockWebsocket(ClientConnection):
 
         if not self.__mss.is_silent:
             self.__inbox.append(json.dumps(response_json))
+
+    @property
+    def state(self) -> State:
+        """open until closed, by either end"""
+        return State.OPEN if self._connected else State.CLOSED
 
     @property
     def sent_events(self) -> List[Dict[str, Any]]:

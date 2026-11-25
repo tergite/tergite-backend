@@ -7,6 +7,11 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed a device staying offline in MSS after MSS restarted, until it had a job or calibration to report or `bcc` was
+  restarted; its heavy worker now reconnects it within about `BCC_MSS_MAX_RECONNECTION_DELAY`
+
 ## [2026.11.0-rc.16] - 2026-11-16
 
 ### Changed
