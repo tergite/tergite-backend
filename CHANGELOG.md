@@ -7,6 +7,8 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+## [2026.11.0-rc.17] - 2026-11-25
+
 ### Fixed
 
 - Fixed a device staying offline in MSS after MSS restarted, until it had a job or calibration to report or `bcc` was
