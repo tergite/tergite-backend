@@ -11,7 +11,10 @@
 # that they have been altered from the originals.
 """Tests for the jobs store, which the API and every worker write at once"""
 
+from datetime import datetime, timezone
+
 import pytest
+import time_machine
 
 from libs.queues.dtos import Job, JobStatus, Stage
 from services.scheduler import JobsStore
@@ -52,3 +55,23 @@ def test_a_job_inserted_again_is_refused_and_left_as_it_was(jobs_store):
         jobs_store.insert(job)
 
     assert jobs_store.get_one(job.job_id).stage == Stage.EXEC_Q
+
+
+def test_clearing_a_user_from_their_jobs_leaves_when_the_jobs_expire(jobs_store):
+    """An erasure must not keep the user's jobs longer than they would have been kept"""
+    with time_machine.travel(
+        datetime(2030, 1, 1, tzinfo=timezone.utc), tick=False
+    ) as clock:
+        job = jobs_store.insert(
+            Job(
+                device=_DEVICE_NAME,
+                calibration_date="",
+                user_id="erased-user",
+                status=JobStatus.SUCCESSFUL,
+            )
+        )
+        clock.shift(_TTL_SECONDS - 60)
+        jobs_store.clear_user("erased-user")
+        clock.shift(120)
+
+        assert list(jobs_store.delete_expired()) == [job.job_id]

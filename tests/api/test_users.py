@@ -13,13 +13,14 @@
 #
 """Tests for the API's user and token routes"""
 
+from datetime import timedelta
 from uuid import uuid4
 
 import jwt
 import pytest
 from pytest_mock import MockerFixture
 
-from libs.queues.dtos import JobStatus
+from libs.queues.dtos import Job, JobStatus
 from tests.utils.api import (
     create_mss_headers,
     decrypt_access_token,
@@ -27,6 +28,8 @@ from tests.utils.api import (
 )
 from tests.utils.bookings import (
     create_booking,
+    get_stored_bookings,
+    insert_booking,
 )
 from tests.utils.env import (
     TEST_JWT_SECRET,
@@ -35,7 +38,9 @@ from tests.utils.env import (
 from tests.utils.jobs import (
     get_job_submission_metadata,
     get_raw_jobs,
+    get_stored_job_rows,
     get_stored_jobs,
+    insert_job,
     submit_jobs,
 )
 from tests.utils.params import (
@@ -51,11 +56,13 @@ from tests.utils.users import (
     create_many_users,
     create_user,
     delete_own_profile,
+    erase_user,
     remove_user,
     view_own_profile,
     view_user_list,
 )
 from tests.utils.workers import wait_on_worker
+from utils.datetime import get_utc_now
 
 
 @pytest.mark.parametrize("client", FASTAPI_CLIENTS)
@@ -249,8 +256,13 @@ def test_delete_profile(
 
         stored_jobs = get_stored_jobs()
 
-        deleted_user_jobs = [job for job in stored_jobs if job.user_id == curr_user_id]
-        other_user_jobs = [job for job in stored_jobs if job.user_id != curr_user_id]
+        erased_job_ids = {
+            info["job_id"]
+            for info in job_metadata_list
+            if info["user_id"] == curr_user_id
+        }
+        deleted_user_jobs = [v for v in stored_jobs if v.job_id in erased_job_ids]
+        other_user_jobs = [v for v in stored_jobs if v.job_id not in erased_job_ids]
         cancellation_reason = "Cancelled on user deletion"
 
         assert all([v.status == JobStatus.CANCELLED for v in deleted_user_jobs])
@@ -353,8 +365,13 @@ def test_admin_remove_user(
 
         stored_jobs = get_stored_jobs()
 
-        deleted_user_jobs = [job for job in stored_jobs if job.user_id == curr_user_id]
-        other_user_jobs = [job for job in stored_jobs if job.user_id != curr_user_id]
+        erased_job_ids = {
+            info["job_id"]
+            for info in job_metadata_list
+            if info["user_id"] == curr_user_id
+        }
+        deleted_user_jobs = [v for v in stored_jobs if v.job_id in erased_job_ids]
+        other_user_jobs = [v for v in stored_jobs if v.job_id not in erased_job_ids]
         cancellation_reason = "Cancelled on user deletion"
 
         assert all([v.status == JobStatus.CANCELLED for v in deleted_user_jobs])
@@ -362,6 +379,105 @@ def test_admin_remove_user(
             [v.cancellation_reason == cancellation_reason for v in deleted_user_jobs]
         )
         assert all([v.status == JobStatus.SUCCESSFUL for v in other_user_jobs])
+
+
+@pytest.mark.parametrize("client", FASTAPI_CLIENTS)
+def test_erasing_a_user_deletes_their_bookings_that_have_not_ended(client):
+    with client as client:
+        [user, other_user] = create_many_users(client, USERS[:2])
+        now = get_utc_now()
+        insert_booking(
+            user["id"],
+            start_utc=now - timedelta(hours=1),
+            end_utc=now + timedelta(hours=1),
+        )
+        insert_booking(
+            user["id"],
+            start_utc=now + timedelta(hours=1),
+            end_utc=now + timedelta(hours=2),
+        )
+        other_booking_id = insert_booking(
+            other_user["id"],
+            start_utc=now + timedelta(hours=2),
+            end_utc=now + timedelta(hours=3),
+        )
+
+        response = erase_user(client, user_id=user["id"])
+
+        assert response.json() == {"status": "success", "detail": "User deleted"}
+        assert [v.id for v in get_stored_bookings()] == [other_booking_id]
+
+
+@pytest.mark.parametrize("client", FASTAPI_CLIENTS)
+def test_erasing_a_user_keeps_their_ended_bookings_without_them(client):
+    with client as client:
+        [user] = create_many_users(client, USERS[:1])
+        now = get_utc_now()
+        ended_booking_id = insert_booking(
+            user["id"],
+            start_utc=now - timedelta(hours=2),
+            end_utc=now - timedelta(hours=1),
+        )
+
+        erase_user(client, user_id=user["id"])
+
+        assert {v.id: v.user_id for v in get_stored_bookings()} == {
+            ended_booking_id: None
+        }
+
+
+@pytest.mark.parametrize("client", FASTAPI_CLIENTS)
+def test_erasing_a_user_clears_them_from_the_column_and_the_data_of_their_jobs(client):
+    with client as client:
+        [user, other_user] = create_many_users(client, USERS[:2])
+        ended_job = insert_job(user["id"], status=JobStatus.SUCCESSFUL)
+        pending_job = insert_job(user["id"], status=JobStatus.PENDING)
+        other_job = insert_job(other_user["id"], status=JobStatus.SUCCESSFUL)
+
+        erase_user(client, user_id=user["id"])
+
+        user_ids = {
+            row.job_id: (row.user_id, Job.model_validate_json(row.data).user_id)
+            for row in get_stored_job_rows()
+        }
+        assert user_ids == {
+            ended_job.job_id: (None, None),
+            pending_job.job_id: (None, None),
+            other_job.job_id: (other_user["id"], other_user["id"]),
+        }
+
+
+@pytest.mark.parametrize("client", FASTAPI_CLIENTS)
+def test_erasing_a_user_again_succeeds_and_clears_the_jobs_left_with_them(client):
+    """MSS retries an erasure until it succeeds, after one that failed halfway"""
+    with client as client:
+        [user] = create_many_users(client, USERS[:1])
+        erase_user(client, user_id=user["id"])
+        insert_job(user["id"], status=JobStatus.SUCCESSFUL)
+
+        response = erase_user(client, user_id=user["id"])
+
+        assert response.json() == {"status": "success", "detail": "User deleted"}
+        assert [row.user_id for row in get_stored_job_rows()] == [None]
+
+
+@pytest.mark.parametrize("client", FASTAPI_CLIENTS)
+def test_erasing_a_user_works_while_the_device_is_offline(client):
+    with client as client:
+        [user] = create_many_users(client, USERS[:1])
+        now = get_utc_now()
+        insert_booking(
+            user["id"],
+            start_utc=now + timedelta(hours=1),
+            end_utc=now + timedelta(hours=2),
+        )
+        client.post("/switch/off", headers=create_mss_headers(is_admin=True))
+
+        response = erase_user(client, user_id=user["id"])
+
+        assert response.json() == {"status": "success", "detail": "User deleted"}
+        assert get_stored_bookings() == []
+        assert view_own_profile(client, user_id=user["id"]).status_code == 404
 
 
 @pytest.mark.parametrize("client, worker, job", SIMPLE_UPLOAD_JOB_PARAMS[:-1])
