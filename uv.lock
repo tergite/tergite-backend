@@ -2540,7 +2540,7 @@ wheels = [
 
 [[package]]
 name = "tergite-backend"
-version = "2026.11.0rc18"
+version = "2026.11.0"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
@@ -2609,7 +2609,7 @@ requires-dist = [
     { name = "sqlmodel", specifier = "~=0.0.24" },
     { name = "starlette", specifier = "~=0.48.0" },
     { name = "tabulate", specifier = ">=0.9.0" },
-    { name = "tergite-tuner", specifier = ">=2026.10.0rc13,<2026.11.0" },
+    { name = "tergite-tuner", specifier = ">=2026.10.0,<2026.11.0" },
     { name = "threadpoolctl", specifier = ">=3.1" },
     { name = "toml", specifier = ">=0.10.2" },
     { name = "uvicorn", specifier = "~=0.46.0" },
@@ -2633,7 +2633,7 @@ dev = [
 
 [[package]]
 name = "tergite-tuner"
-version = "2026.10.0rc13"
+version = "2026.10.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cf-xarray" },
@@ -2653,9 +2653,9 @@ dependencies = [
     { name = "tomlkit" },
     { name = "xarray" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b7/d4/b0cd5eaad8374bf99181afa2b355f46813340971f622d04629fbe7f9163d/tergite_tuner-2026.10.0rc13.tar.gz", hash = "sha256:bf82b7c116eb0adbca7e003b24015333f29178291a118bb0561d68d3021bf0e5", size = 248044, upload-time = "2026-11-16T17:19:06.173Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d5/1f/84f421f6fb4afd54148dff532ddd933fff353cc788ff7468de12cc10bc09/tergite_tuner-2026.10.0.tar.gz", hash = "sha256:430df54971a0b9e7f864aa452247b3636a94030b3f2429751aaf93d85801b7df", size = 248213, upload-time = "2026-12-02T17:28:44.891Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f6/07/e14eebac2a0bbdd2ffc48b040fda295a9a39cc660911674700ec51d08172/tergite_tuner-2026.10.0rc13-py3-none-any.whl", hash = "sha256:ebdd70bcb0a1c5eb469cf497e99d1efb2dc947d8bf3d6ae84192486390e4ea80", size = 223511, upload-time = "2026-11-16T17:19:04.687Z" },
+    { url = "https://files.pythonhosted.org/packages/27/67/c5c75fd0a86280d5419b6db03f57fd5b3d2cf9d4130ecfc7a30c981cd216/tergite_tuner-2026.10.0-py3-none-any.whl", hash = "sha256:7b68b77e80cae5fd3d715b538a1f3a5412fe31b9e402059f13f6b538190b1eb0", size = 223465, upload-time = "2026-12-02T17:28:44.026Z" },
 ]
 
 [[package]]
