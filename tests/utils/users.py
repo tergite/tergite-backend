@@ -117,6 +117,21 @@ def remove_user(
     return client.delete(f"/users/{user_id}", headers=headers)
 
 
+def erase_user(client: "TestClient", user_id: str) -> "Response":
+    """Erases the user as an MSS admin, as MSS does on erasing them
+
+    Args:
+        client: the fastapi TestClient for running tests
+        user_id: the unique identifier of the user
+
+    Returns:
+        the httpx.Response
+    """
+    return remove_user(
+        client, current_user_id=f"{uuid4()}", user_id=user_id, is_admin=True
+    )
+
+
 def view_user_list(
     client: "TestClient",
     user_id: str,

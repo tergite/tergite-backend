@@ -16,8 +16,8 @@ book a time slot to accept only one user's jobs and waitlist other users' jobs.
 - [x] User can view all other user's bookings (paginated)
 - [x] Admin user can cancel any user's booking
 - [x] User can cancel a job that is yet to complete as long as it belongs to them.
-- [x] Admin user can delete any user (automatically cancelling all their jobs and bookings)
-- [x] User can delete their account, (automatically cancelling all their jobs and bookings)
+- [x] Admin user can erase any user, even while the device is offline (cancelling their jobs, deleting their bookings that have not ended, and keeping their ended bookings and jobs without them)
+- [x] User can erase their account in the same way
 - [x] User can view their own user profiles
 - [x] Admin can view all users (paginated)
 - [x] User can view their own jobs, both many and single

@@ -2447,7 +2447,7 @@
   "info": {
     "description": "Interfaces Quantum processor via REST API",
     "title": "Backend Control Computer",
-    "version": "v2026.11.0"
+    "version": "v2026.12.0-rc.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -3019,7 +3019,7 @@
     },
     "/me": {
       "delete": {
-        "description": "Deletes the profile of the current user\n\nArgs:\n    device: what the device runs on\n    user_id: the user_id as submitted by MSS\n\nRaises:\n    ItemNotFoundError (404): user not found\n\nReturns:\n    A general message object with status",
+        "description": "Erases the current user from the device's database, as DELETE /users/{user_id} does\n\nArgs:\n    device: what the device runs on\n    user_id: the user_id as submitted by MSS\n\nReturns:\n    A general message object with status",
         "operationId": "delete_profile_me_delete",
         "responses": {
           "200": {
@@ -3362,7 +3362,7 @@
     },
     "/users/{user_id}": {
       "delete": {
-        "description": "Deletes the user of the given user_id\n\nOnly admins are allowed to remove users\n\nArgs:\n    device: what the device runs on\n    user_id: the unique identifier of the user\n\nRaises:\n    ItemNotFoundError: user not found\n\nReturns:\n    A general message object with status",
+        "description": "Erases the user from the device's database: deletes them and their bookings that\nhave not ended, keeps their ended bookings and their jobs without them, and cancels\ntheir jobs that have not ended\n\nOnly MSS admins may erase users. It answers an offline device, as it touches only the\ndatabase, and succeeds for a user already erased or never known, so that MSS can retry\nit until it succeeds.\n\nArgs:\n    device: what the device runs on\n    user_id: the unique identifier of the user\n\nReturns:\n    A general message object with status",
         "operationId": "remove_user_users__user_id__delete",
         "parameters": [
           {

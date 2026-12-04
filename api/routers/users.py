@@ -59,19 +59,16 @@ async def delete_profile(
     device: DeviceResourcesDep,
     user_id: str = Depends(get_verified_mss_user_id),
 ) -> GeneralMessage:
-    """Deletes the profile of the current user
+    """Erases the current user from the device's database, as DELETE /users/{user_id} does
 
     Args:
         device: what the device runs on
         user_id: the user_id as submitted by MSS
 
-    Raises:
-        ItemNotFoundError (404): user not found
-
     Returns:
         A general message object with status
     """
-    scheduler.delete_user_profile(device, user_id=user_id)
+    scheduler.erase_user(device, user_id=user_id)
     return GeneralMessage(status="success", detail="Profile deleted")
 
 
@@ -141,31 +138,28 @@ async def create_user(
 
 
 @router.delete(
-    "/users/{user_id}",
-    dependencies=[
-        Depends(get_verified_mss_admin_user_id),
-        Depends(check_device_is_online),
-    ],
+    "/users/{user_id}", dependencies=[Depends(get_verified_mss_admin_user_id)]
 )
 async def remove_user(
     device: DeviceResourcesDep,
     user_id: str,
 ) -> GeneralMessage:
-    """Deletes the user of the given user_id
+    """Erases the user from the device's database: deletes them and their bookings that
+    have not ended, keeps their ended bookings and their jobs without them, and cancels
+    their jobs that have not ended
 
-    Only admins are allowed to remove users
+    Only MSS admins may erase users. It answers an offline device, as it touches only the
+    database, and succeeds for a user already erased or never known, so that MSS can retry
+    it until it succeeds.
 
     Args:
         device: what the device runs on
         user_id: the unique identifier of the user
 
-    Raises:
-        ItemNotFoundError: user not found
-
     Returns:
         A general message object with status
     """
-    scheduler.delete_user_profile(device, user_id=user_id)
+    scheduler.erase_user(device, user_id=user_id)
     return GeneralMessage(status="success", detail="User deleted")
 
 

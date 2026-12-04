@@ -250,6 +250,26 @@ class JobsStore:
             job_id: Path(folder) if folder else None for job_id, folder in expired_jobs
         }
 
+    def clear_user(self, user_id: str) -> None:
+        """Removes the user from the device's jobs, which still expire when they would have
+
+        Args:
+            user_id: the id of the user
+        """
+        with open_immediate_session(self._db_engine) as session:
+            rows = session.exec(
+                select(JobRow).where(
+                    col(JobRow.device_name) == self._device_name,
+                    col(JobRow.user_id) == user_id,
+                )
+            ).all()
+            for row in rows:
+                job = Job.model_validate_json(row.data)
+                row.data = job.model_copy(update={"user_id": None}).model_dump_json()
+                row.user_id = None
+                session.add(row)
+            session.commit()
+
     def find(
         self,
         user_id: Optional[str] = None,

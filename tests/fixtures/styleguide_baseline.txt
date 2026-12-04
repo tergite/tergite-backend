@@ -74,7 +74,6 @@ type-hints: services/booking/dtos.py::NewBookingInfo.validate_start_utc
 type-hints: services/booking/service.py::_validate_max_slots
 type-hints: services/booking/service.py::_validate_no_overlap
 type-hints: services/booking/service.py::delete_bookings
-type-hints: services/booking/service.py::delete_users
 type-hints: services/scheduler/service.py::cancel_booking
 type-hints: utils/exc.py::BaseBccException.__repr__
 type-hints: utils/exc.py::BaseBccException.__str__

@@ -24,6 +24,10 @@ import pytest
 import main
 from services.scheduler import WorkerDeadline
 
+# The longest a stand-in API waits for a worker's starts: under the tests' 60 s timeout,
+# and far past what a loaded CI runner needs to spawn a worker a few times
+MOST_SECONDS_FOR_STARTS = 45
+
 
 @pytest.fixture(autouse=True)
 def use_spawned_processes():
@@ -126,7 +130,7 @@ def test_a_stopped_worker_is_restarted_alone_as_the_others_keep_running(
     serving = main.SupervisedWorker(
         "heavy worker of Beta", target=_wait_forever, args=(), start_seconds=60
     )
-    api = _start_api_stopping_in(6, started_processes)
+    api = _start_api_stopping_at_starts(tmp_path / "starts", 3, started_processes)
     for worker in (failing, serving):
         worker.start()
     serving_process = serving.process
@@ -152,7 +156,7 @@ def test_a_worker_past_its_deadline_is_killed_and_restarted(
         args=(str(tmp_path / "starts"),),
         start_seconds=60,
     )
-    api = _start_api_stopping_in(3, started_processes)
+    api = _start_api_stopping_at_starts(tmp_path / "starts", 2, started_processes)
     stuck.start()
     first_process = stuck.process
     started_processes.append(first_process)
@@ -253,7 +257,24 @@ def _speed_up_supervision(monkeypatch, restart_seconds: tuple[float, float]) -> 
 def _start_api_stopping_in(seconds: float, started_processes: list) -> main.ApiHealth:
     """Starts a stand-in for the API that stops after the seconds, whose health check, at a
     port nothing answers on, never counts a miss"""
-    api = multiprocessing.Process(target=_wait_then_stop, args=(seconds,), name="api")
+    return _start_api(_wait_then_stop, (seconds,), started_processes)
+
+
+def _start_api_stopping_at_starts(
+    starts: os.PathLike, count: int, started_processes: list
+) -> main.ApiHealth:
+    """Starts a stand-in for the API that stops once a worker has recorded the count of
+    starts in the file, or after MOST_SECONDS_FOR_STARTS, so a slow runner gets the time a
+    restart takes rather than a fixed window"""
+    return _start_api(
+        _wait_for_starts_then_stop, (str(starts), count), started_processes
+    )
+
+
+def _start_api(target, args: tuple, started_processes: list) -> main.ApiHealth:
+    """Starts the stand-in for the API, whose health check, at a port nothing answers on,
+    never counts a miss"""
+    api = multiprocessing.Process(target=target, args=args, name="api")
     started_processes.append(api)
     api.start()
     return main.ApiHealth(
@@ -273,6 +294,16 @@ def _receive_all(receiver: socket.socket) -> list[bytes]:
 
 def _wait_then_stop(seconds: float) -> None:
     time.sleep(seconds)
+
+
+def _wait_for_starts_then_stop(path: str, count: int) -> None:
+    give_up_at = time.monotonic() + MOST_SECONDS_FOR_STARTS
+    while time.monotonic() < give_up_at:
+        if os.path.exists(path):
+            with open(path) as starts:
+                if len(starts.read().splitlines()) >= count:
+                    return
+        time.sleep(0.05)
 
 
 def _record_start_then_fail(path: str, deadline: WorkerDeadline) -> None:

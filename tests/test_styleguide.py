@@ -78,6 +78,7 @@ VERBS = frozenset(
         "encrypt",
         "enqueue",
         "ensure",
+        "erase",
         "estimate",
         "execute",
         "expire",

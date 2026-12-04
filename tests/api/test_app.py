@@ -55,7 +55,6 @@ from utils.strings import validate_uuid4_str
 
 _OFFLINE_REFUSED_ROUTES = [
     ("DELETE", "/me"),
-    ("DELETE", f"/users/{uuid4()}"),
     ("POST", "/bookings"),
     ("POST", f"/bookings/{uuid4()}/cancel"),
     ("POST", "/jobs"),
@@ -67,13 +66,14 @@ _OFFLINE_REFUSED_ROUTES = [
     ("POST", "/recalibration/cancel"),
     ("POST", "/switch/off"),
 ]
-# these read, or touch only the bookings database, so they answer an offline device
+# these read, or touch only the database, so they answer an offline device
 _OFFLINE_ANSWERED_ROUTES = [
     ("GET", "/"),
     ("GET", "/me"),
     ("POST", "/token"),
     ("POST", "/users"),
     ("GET", "/users"),
+    ("DELETE", f"/users/{uuid4()}"),
     ("GET", "/bookings"),
     ("GET", "/bookings/config"),
     ("GET", "/static-properties"),

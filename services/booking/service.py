@@ -24,7 +24,7 @@ from sqlalchemy.sql._typing import (
     _ColumnExpressionArgument,
     _ColumnExpressionOrStrLabelArgument,
 )
-from sqlmodel import Session, delete, select
+from sqlmodel import Session, delete, select, update
 
 from utils.datetime import get_day_range, get_utc_now
 from utils.exc import (
@@ -288,16 +288,28 @@ def create_user(db_engine: Engine, user_info: NewUserInfo) -> User:
         return user
 
 
-def delete_users(db_engine: Engine, *filters: _Filter):
-    """Deletes the users that match the given filters
+def delete_user(db_engine: Engine, user_id: str) -> None:
+    """Deletes the user and their bookings that have not ended, which frees the devices,
+    and keeps their ended bookings without them; as the devices sharing the database share
+    the user, this covers the bookings of all of them. Deleting a user already deleted
+    clears what is left of them.
 
     Args:
-        db_engine: the SQL engine where the users are saved
-        filters: the filters that the bookings should match
+        db_engine: the SQL engine where the users and bookings are saved
+        user_id: the unique identifier of the user
     """
-    with Session(db_engine) as session:
-        statement = delete(User).where(*filters)
-        session.exec(statement)
+    with open_immediate_session(db_engine) as session:
+        session.exec(
+            delete(Booking).where(
+                Booking.user_id == user_id, Booking.end_utc > get_utc_now()
+            )
+        )
+        # SQLite applies the foreign key's ON DELETE SET NULL only under
+        # PRAGMA foreign_keys = ON, which get_sql_engine leaves off
+        session.exec(
+            update(Booking).where(Booking.user_id == user_id).values(user_id=None)
+        )
+        session.exec(delete(User).where(User.id == user_id))
         session.commit()
 
 

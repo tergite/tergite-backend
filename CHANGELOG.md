@@ -7,6 +7,14 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+## [2026.12.0-rc.1] - 2026-12-04
+
+### Changed
+
+- Changed `DELETE /users/{user_id}` so that MSS can erase a user even while the device is offline, where before it got
+  503. It and `DELETE /me` now keep the user's ended bookings and jobs without their id rather than with it, and succeed
+  for a user already erased rather than answering 404
+
 ## [2026.11.0] - 2026-12-02
 
 This is part of the tergite release v2026.11.0.

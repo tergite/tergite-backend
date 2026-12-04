@@ -33,11 +33,11 @@ from httpx import Response
 from pydantic import ValidationError
 from pytest_mock import MockerFixture
 from sqlalchemy import create_engine
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 import services.scheduler.dispatcher as scheduler_dispatcher
 import services.scheduler.tasks as scheduler_tasks
-from libs.queues.dtos import Job, Stage
+from libs.queues.dtos import Job, JobStatus, Stage
 from services.scheduler import DeviceResources, JobsStore
 from services.scheduler.store import JobRow
 from services.scheduler.utils import update_job_in_mss, update_job_stage
@@ -146,6 +146,42 @@ def get_stored_jobs() -> List[Job]:
         ttl=0,
     )
     return store.find()
+
+
+def get_stored_job_rows() -> List[JobRow]:
+    """Gets the test device's rows in the jobs table, for their columns beside the job"""
+    with Session(create_engine(TEST_BOOKING_DB_URL)) as session:
+        return list(
+            session.exec(
+                select(JobRow).where(
+                    JobRow.device_name == os.environ["BCC_DEFAULT_PREFIX"]
+                )
+            ).all()
+        )
+
+
+def insert_job(user_id: str, status: JobStatus) -> Job:
+    """Stores a job of the user, with the status, straight into the test device's store
+
+    Args:
+        user_id: the id of the user who owns it
+        status: its status
+
+    Returns:
+        the stored job
+    """
+    store = JobsStore(
+        create_engine(TEST_BOOKING_DB_URL),
+        device_name=os.environ["BCC_DEFAULT_PREFIX"],
+        ttl=0,
+    )
+    job = Job(
+        device=os.environ["BCC_DEFAULT_PREFIX"],
+        calibration_date="",
+        user_id=user_id,
+        status=status,
+    )
+    return store.insert(job)
 
 
 def claim_job_long_ago(device: DeviceResources, job_id: str, stage: Stage) -> None:

@@ -35,7 +35,7 @@ from libs.quantum_executor.base.pulse_limits import (
 )
 from libs.quantum_executor.base.qasm import to_native_circuit
 from libs.queues.dtos import Job, JobStatus, Stage
-from utils.datetime import get_utc_now, utc_now_str
+from utils.datetime import utc_now_str
 from utils.exc import (
     BookingAlreadyActiveError,
     BookingAlreadyCompleteError,
@@ -58,9 +58,8 @@ from ..booking import (
     User,
     create_booking,
     delete_bookings,
-    delete_users,
+    delete_user,
     get_booking,
-    get_many_bookings,
     get_user,
 )
 from ..devices import get_device_calibration_info
@@ -322,26 +321,19 @@ def get_many_jobs(
     )
 
 
-def delete_user_profile(device: DeviceResources, user_id: str) -> None:
-    """Deletes the user profile for the given user_id
-
-    On top of deleting the user, the user's active and pending bookings
-    and active and pending jobs are canceled
+def erase_user(device: DeviceResources, user_id: str) -> None:
+    """Erases the user from the device's database: cancels their jobs that have not ended,
+    removes them from all their jobs, and deletes them and their bookings that have not
+    ended, keeping their ended bookings without them. Erasing a user already erased, or
+    never known, erases what is left of them, so a failed erasure can be retried.
 
     Args:
         device: what the device runs on
-        user_id: the ID of the user whose profile is to be deleted
-
-    Raises:
-        ItemNotFoundError: the user of id {user_id} was not found
+        user_id: the ID of the user to erase
     """
-    user = get_user(device.bookings_db, User.id == user_id)
-    if user is None:
-        raise ItemNotFoundError(f"the user of id {user_id} was not found")
-
     _cancel_pending_jobs(device, user_id)
-    _cancel_incomplete_bookings(device, user_id)
-    delete_users(device.bookings_db, User.id == user_id)
+    device.jobs_store.clear_user(user_id)
+    delete_user(device.bookings_db, user_id)
     wake_workers(device, "heavy")
 
 
@@ -521,19 +513,3 @@ def _cancel_pending_jobs(device: DeviceResources, user_id: str) -> None:
                     "updated_at": utc_now_str(),
                 },
             )
-
-
-def _cancel_incomplete_bookings(device: DeviceResources, user_id: str) -> None:
-    """Deletes the user's bookings that have not ended"""
-    device_name = device.settings.default_prefix
-    incomplete_bookings = get_many_bookings(
-        device.bookings_db,
-        device_name,
-        Booking.end_utc > get_utc_now(),
-        Booking.user_id == user_id,
-    )
-    delete_bookings(
-        device.bookings_db,
-        device_name,
-        Booking.id.in_([booking.id for booking in incomplete_bookings]),
-    )

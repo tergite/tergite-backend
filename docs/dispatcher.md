@@ -167,7 +167,7 @@ sequenceDiagram
 | --- | --- | --- |
 | a job submitted | API | heavy |
 | a booking created or cancelled | API | heavy |
-| a user's profile deleted, cancelling their jobs and bookings | API | heavy |
+| a user erased, cancelling their jobs and deleting their bookings | API | heavy |
 | a recalibration scheduled | API | heavy |
 | a device switched on | API | heavy |
 | a job executed | heavy worker | light |

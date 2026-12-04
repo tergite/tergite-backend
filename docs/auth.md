@@ -66,8 +66,8 @@ Interactive docs are at `/docs`.
 | `GET /health` | none | `{"status": "ok"}` while the API runs |
 | `/static-properties`, `/dynamic-properties` | MSS | the device's properties and calibration |
 | `POST /token` | MSS | a job token; creates the user if new |
-| `/me` | MSS | `GET` the user's profile; `DELETE` it, cancelling their jobs and bookings |
-| `/users`, `/users/{user_id}` | MSS admin | create, list, delete |
+| `/me` | MSS | `GET` the user's profile; `DELETE` erases the user, as `DELETE /users/{user_id}` does |
+| `/users`, `/users/{user_id}` | MSS admin | create, list; `DELETE /users/{user_id}` erases the user: deletes them and their bookings that have not ended, keeps their ended bookings and jobs without them, and cancels their jobs that have not ended. It answers while the device is offline, and succeeds for an unknown user, so that MSS can retry it |
 | `/bookings` | MSS | create, list, `/{booking_id}/cancel`, `/config` |
 | `/jobs` | job token or MSS | `POST` uploads (token); `GET` lists (MSS), `GET`/`DELETE /{job_id}` (MSS); `/{job_id}/cancel` (either) |
 | `/logfiles/{job_id}` | job token | the job's results, as HDF5 |

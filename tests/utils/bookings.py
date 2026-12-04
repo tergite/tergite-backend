@@ -9,10 +9,12 @@
 # Any modifications or derivative works of this code must retain this
 # copyright notice, and modified files need to carry a notice indicating
 # that they have been altered from the originals.
-"""Utilities for the bookings the tests make through the API"""
+"""Utilities for the bookings the tests make, through the API or in its database"""
 
+import os
 from datetime import datetime, timedelta, timezone
 from typing import (
+    List,
     Optional,
     Tuple,
     TypedDict,
@@ -20,10 +22,14 @@ from typing import (
 
 from fastapi.testclient import TestClient
 from httpx import Response
+from sqlalchemy import create_engine
+from sqlmodel import Session, select
 
+from services.booking import Booking
 from tests.utils.api import (
     create_mss_headers,
 )
+from tests.utils.env import TEST_BOOKING_DB_URL
 from tests.utils.params import BasicBookingInfo
 
 
@@ -147,6 +153,37 @@ def create_booking(
         "starts_in": actual_delay,
     }
     return actual_basic_info, response
+
+
+def insert_booking(user_id: str, start_utc: datetime, end_utc: datetime) -> str:
+    """Stores a booking of the test device straight into its database, as the API refuses
+    one that has started
+
+    Args:
+        user_id: the id of the user who holds it
+        start_utc: when it starts
+        end_utc: when it ends
+
+    Returns:
+        the id of the booking
+    """
+    booking = Booking(
+        device_name=os.environ["BCC_DEFAULT_PREFIX"],
+        user_id=user_id,
+        start_utc=start_utc,
+        end_utc=end_utc,
+        total_duration=(end_utc - start_utc).total_seconds(),
+    )
+    with Session(create_engine(TEST_BOOKING_DB_URL)) as session:
+        session.add(booking)
+        session.commit()
+        return booking.id
+
+
+def get_stored_bookings() -> List[Booking]:
+    """Gets the bookings in the test database"""
+    with Session(create_engine(TEST_BOOKING_DB_URL)) as session:
+        return list(session.exec(select(Booking)).all())
 
 
 class BookingPayload(TypedDict):
