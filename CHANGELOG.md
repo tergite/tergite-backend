@@ -7,6 +7,8 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+## [2026.12.0-rc.1] - 2026-12-04
+
 ### Changed
 
 - Changed `DELETE /users/{user_id}` so that MSS can erase a user even while the device is offline, where before it got
