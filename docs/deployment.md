@@ -24,19 +24,34 @@ Qblox clusters and simulated devices.
    sudo bcc-provision sim1 --device sim_2q --port 8001
    ```
 
+   On macOS, `/usr/local/sbin` is not on the `PATH`, so give the full path:
+
+   ```shell
+   sudo /usr/local/sbin/bcc-provision sim1 --device sim_2q --port 8001
+   ```
+
 3. Configure the instance:
-   - edit its configs in `/etc/bcc/<name>/`;
+   - edit its configs in `/etc/bcc/<name>/`. Provisioning set `name` in its
+     `backend_config.toml` to the instance's name; keep it so, as MSS refuses the events of a
+     device whose name is not its backend's;
    - edit its starting calibration in `/var/lib/bcc/<name>/calibration.seed.toml`, which
      recalibrations rewrite;
    - copy MSS's `public-mss-key.pem` into `/etc/bcc/<name>/`, unless MSS runs on the same
      machine;
    - give MSS the `[[backends]]` entry and `public-bcc-key.pem` that provisioning printed.
 
-4. Start it, now and on every boot:
+4. Start it, now and on every boot, and follow its log:
 
    ```shell
    sudo systemctl enable --now bcc@lab1
    journalctl -u bcc@lab1 -f
+   ```
+
+   On macOS:
+
+   ```shell
+   sudo launchctl bootstrap system /Library/LaunchDaemons/se.chalmersnextlabs.bcc.lab1.plist
+   sudo tail -f /usr/local/var/log/bcc/lab1.log
    ```
 
 | Path (Linux) | Holds |
@@ -52,11 +67,15 @@ Without the packages, [uv](https://docs.astral.sh/uv/) can run `bcc` straight fr
 repository, or install it as a [tool](https://docs.astral.sh/uv/guides/tools/). uv fetches the
 Python it needs. This runs BCC in the foreground, not as a service.
 
-```shell
-# once, without installing
-uvx --from git+https://github.com/tergite/tergite-backend@v<version> bcc start --env-file backend.env
+Run it once, without installing it:
 
-# or installed on the PATH; `uv tool uninstall tergite-backend` removes it
+```shell
+uvx --from git+https://github.com/tergite/tergite-backend@v<version> bcc start --env-file backend.env
+```
+
+Or install it on the `PATH`; `uv tool uninstall tergite-backend` removes it:
+
+```shell
 uv tool install git+https://github.com/tergite/tergite-backend@v<version>
 bcc start --env-file backend.env
 ```
@@ -87,7 +106,11 @@ Give each device's env file:
 
 ```shell
 bcc start --env-file loke.env --env-file thor.env
-# or
+```
+
+or name them in `BCC_ENV_FILE`:
+
+```shell
 BCC_ENV_FILE="$PWD/loke.env:$PWD/thor.env" bcc start
 ```
 

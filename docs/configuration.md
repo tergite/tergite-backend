@@ -19,10 +19,9 @@ We use two templates for how to configure this application to control the
 [`quantify-config.example.json`](../quantify-config.example.json), quantify-scheduler's hardware compilation config,
 and [`quantify-metadata.example.yml`](../quantify-metadata.example.yml), the clusters' addresses and modules.
 
-Just copy them to `quantify-config.json` and `quantify-metadata.yml` and update their variables and you are good to go.
+Just copy them to `quantify-config.json` and `quantify-metadata.yml`, in the root folder of the project, and update their variables and you are good to go.
 
 ```shell
-# on the root of the project
 cp quantify-config.example.json quantify-config.json
 cp quantify-metadata.example.yml quantify-metadata.yml
 ```
@@ -34,10 +33,9 @@ You may wish to run some dummy QBLOX instruments if you don't have access to the
 We already have a preconfigured [`dummy-quantify-config.json`](../tests/fixtures/dummy-quantify-config.json) and
 [`dummy-quantify-metadata.yml`](../tests/fixtures/dummy-quantify-metadata.yml) for this in the `tests/fixtures` folder.
 
-Copy them to your root folder.
+Copy them to the root folder of the project.
 
 ```shell
-# on the root of the project
 cp tests/fixtures/dummy-quantify-config.json quantify-config.json
 cp tests/fixtures/dummy-quantify-metadata.yml quantify-metadata.yml
 ```
@@ -177,10 +175,11 @@ tergite-tuner's configs to recalibrate them. Their seeds are what the tuner foun
 rough guesses of `chip_calib_device_config.toml`; each recalibrates, in a minute or three, as a
 device on clusters does: an interval after it starts, or as it starts where
 `BCC_SHOULD_RECALIBRATE_AT_START=true` (`tests/services/test_simulated_chip_calibration.py`
-calibrates the two-qubit one from `sim_2q.rough.seed.toml`):
+calibrates the two-qubit one from `sim_2q.rough.seed.toml`). To run `sim_2q`, from the root
+of the project, with the `.env`, keys and activated environment of the
+[README's Quick Start](../README.md#quick-start):
 
 ```shell
-# on the root of the project
 cp tests/fixtures/backend_config.simq2.toml backend_config.toml
 cp tests/fixtures/sim_2q.seed.toml calibration.seed.toml
 cp tests/fixtures/dummy-quantify-config.json quantify-config.json
