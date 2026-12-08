@@ -15,13 +15,15 @@ If you are reading this on GitHub, then you are looking at a mirror.
 
 ## Dependencies
 
-- [Python 3.13](https://www.python.org/)
+- [Python 3.13](https://www.python.org/), which uv installs for you if you do not have it
 - [uv](https://docs.astral.sh/uv/)
+- [git](https://git-scm.com/downloads) and OpenSSL, which macOS and most Linux distributions
+  come with
 
 ## Quick Start
 
-This starts the backend from a checkout with a simulated one-qubit device, so it needs no
-hardware. To install it as a service instead, see [docs/deployment.md](./docs/deployment.md).
+This starts the backend from a checkout with a simulated two-qubit device, `sim_2q`, so it needs
+no hardware. To install it as a service instead, see [docs/deployment.md](./docs/deployment.md).
 
 - Install [uv](https://docs.astral.sh/uv/getting-started/installation/), if you don't have it.
 
@@ -29,10 +31,11 @@ hardware. To install it as a service instead, see [docs/deployment.md](./docs/de
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-- Clone the repo
+- Clone the repo, beside [tergite-frontend](https://github.com/tergite/tergite-frontend) if you
+  run MSS from its Quick Start
 
 ```shell
-git clone git@github.com:tergite/tergite-backend.git
+git clone https://github.com/tergite/tergite-backend.git
 cd tergite-backend
 ```
 
@@ -50,26 +53,37 @@ openssl genpkey -algorithm RSA -out private-bcc-key.pem -pkeyopt rsa_keygen_bits
 openssl rsa -pubout -in private-bcc-key.pem -out public-bcc-key.pem
 ```
 
-- Put MSS's public key, `public-mss-key.pem`, in this folder: copy it from the MSS machine, or, if you
-  are not running MSS, generate a throwaway pair here.
+- Put MSS's public key, `public-mss-key.pem`, in this folder. For an MSS run from
+  tergite-frontend's Quick Start, beside this repo, make it from MSS's private key:
+
+```shell
+openssl rsa -pubout -in ../tergite-frontend/private-mss-key.pem -out public-mss-key.pem
+```
+
+  For an MSS elsewhere, copy its `public-mss-key.pem` from that machine. Without any MSS,
+  generate a throwaway pair:
 
 ```shell
 openssl genpkey -algorithm RSA -out private-mss-key.pem -pkeyopt rsa_keygen_bits:4096
 openssl rsa -pubout -in private-mss-key.pem -out public-mss-key.pem
 ```
 
-- Copy the example environment file. It expects MSS at `http://localhost:8002`; change
-  `BCC_MSS_MACHINE_ROOT_URL` if yours is elsewhere.
+- Create the `.env` file. `BCC_DEFAULT_PREFIX` is the name MSS knows the backend by, and the
+  backend expects MSS at `http://localhost:8002`; set `BCC_MSS_MACHINE_ROOT_URL` if yours is
+  elsewhere. Every other setting, its default and what it does, is in `.env.example`.
 
 ```shell
-cp .env.example .env
+cat > .env <<EOF
+BCC_DEFAULT_PREFIX=sim_2q
+BCC_JWT_SECRET=$(openssl rand -hex 32)
+EOF
 ```
 
 - Copy the configs of the simulated device
 
 ```shell
-cp tests/fixtures/backend_config.simq1.toml backend_config.toml
-cp tests/fixtures/sim_1q.seed.toml calibration.seed.toml
+cp tests/fixtures/backend_config.simq2.toml backend_config.toml
+cp tests/fixtures/sim_2q.seed.toml calibration.seed.toml
 cp tests/fixtures/dummy-quantify-config.json quantify-config.json
 cp tests/fixtures/dummy-quantify-metadata.yml quantify-metadata.yml
 cp tests/fixtures/chip_calib_device_config.toml device_config.calib.toml
@@ -86,6 +100,9 @@ cp tests/fixtures/dummy_spi_config.calib.toml spi_config.calib.toml
 - Open [http://localhost:8000/docs](http://localhost:8000/docs) to see the interactive API docs.
 
 Without MSS running, the backend still starts; it keeps its events and sends them once MSS is up.
+MSS needs the backend's public key, `public-bcc-key.pem`, and a `[[backends]]` entry named
+`sim_2q` at `http://127.0.0.1:8000`, which tergite-frontend's example config has: see its
+[Quick Start](https://github.com/tergite/tergite-frontend#quick-start).
 To run a real device on Qblox clusters, see [docs/configuration.md](./docs/configuration.md).
 
 ## Documentation
