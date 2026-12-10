@@ -5,7 +5,7 @@ page is for contributors who change how circuits compile or run. What the backen
 circuit that can change a job's *results* is in [how_circuits_run.md](how_circuits_run.md).
 
 `QuantifyExecutor` (`libs/quantum_executor/quantify/`) is the only executor, and
-`BCC_EXECUTOR_TYPE=quantify` the only type. It schedules with quantify-scheduler on Qblox
+`BCC_EXECUTOR_TYPE=quantify` the only type. It schedules with qblox-scheduler on Qblox
 clusters, real or dummy. A simulated device is a simulated chip behind dummy clusters (see
 [below](#the-simulated-chip)).
 
@@ -44,10 +44,10 @@ declares; if not, the circuit has those.
    gate definitions, or by OpenQASM's `stdgates.inc`. Control flow and gate modifiers are
    refused.
 3. **Map qubits.** Circuit qubit `i` is the device's `i`-th qubit, by the number in its id.
-4. **Compile** with the device's calibration, against a quantify `QuantumDevice` with a
+4. **Compile** with the device's calibration, against a qblox-scheduler `QuantumDevice` with a
    transmon per qubit and a `CouplerEdge` per coupler (`quantify/device.py`).
-   `quantify/circuits.py` adds the gates' operations in order. A step of quantify's device
-   compilation (`quantify/scheduling.py`) then times them, as-late-as-possible. See
+   `quantify/circuits.py` adds the gates' operations in order. A step of qblox-scheduler's
+   device compilation (`quantify/scheduling.py`) then times them, as-late-as-possible. See
    [how_circuits_run.md](how_circuits_run.md) for the rules.
 
 A circuit that measures no qubit is refused, since it has no results.
@@ -136,10 +136,10 @@ calibration does not see, so the calibration may be off, as on a real chip. How 
 one is in [configuration.md](configuration.md#simulated-devices).
 
 **How it plugs in.** The executor gives each dummy cluster a `SimulatingClusterComponent` in
-place of quantify's `ClusterComponent`. When the coordinator prepares a schedule, the
+place of qblox-scheduler's `ClusterComponent`. When the coordinator prepares a schedule, the
 component plays it on the chip (`engine.py`) and loads the cluster's acquisition bins with
 the result. The coordinator's `start` and `retrieve_acquisition` then return it through
-quantify's own code path.
+qblox-scheduler's own code path.
 
 **What it models.**
 

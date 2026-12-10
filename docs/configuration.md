@@ -16,8 +16,12 @@ cp .env.example .env
 
 We use two templates for how to configure this application to control the
 [QBLOX instruments](https://qblox-qblox-instruments.readthedocs-hosted.com/en/main/index.html) that control the quantum computer:
-[`quantify-config.example.json`](../quantify-config.example.json), quantify-scheduler's hardware compilation config,
+[`quantify-config.example.json`](../quantify-config.example.json), qblox-scheduler's hardware compilation config,
 and [`quantify-metadata.example.yml`](../quantify-metadata.example.yml), the clusters' addresses and modules.
+
+Its `config_type` is `"QbloxHardwareCompilationConfig"`; quantify-scheduler's
+`"quantify_scheduler.backends.qblox_backend.QbloxHardwareCompilationConfig"` still loads, with a
+deprecation warning.
 
 Just copy them to `quantify-config.json` and `quantify-metadata.yml`, in the root folder of the project, and update their variables and you are good to go.
 
@@ -41,7 +45,7 @@ cp tests/fixtures/dummy-quantify-metadata.yml quantify-metadata.yml
 ```
 
 _NOTE: You can find out more about the configuration properties in the quantify-config file by 
-visiting the [quantify_scheduler docs](https://quantify-os.org/docs/quantify-scheduler/dev/reference/qblox/Cluster.html)
+visiting the [qblox-scheduler docs](https://docs.qblox.com)
 and the [QCoDeS drivers docs](https://microsoft.github.io/Qcodes/)._  
 
 _NOTE: You could choose to use different names for these files e.g. `foobar.json`.

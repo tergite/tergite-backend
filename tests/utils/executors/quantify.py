@@ -15,7 +15,7 @@ from typing import Collection, Dict
 import numpy as np
 import toml
 from pytest_mock import MockerFixture
-from quantify_scheduler import Schedule
+from qblox_scheduler.schedules import TimeableSchedule
 
 from libs.quantum_executor.quantify.executor import QuantifyExecutor
 from tests.utils.env import TEST_QUANTIFY_SEED_FILE
@@ -70,7 +70,7 @@ def get_iq_point(transmon: str, state: int) -> complex:
     return complex((margin - lda["intercept"]) / lda["coef_0"], 0.0)
 
 
-def _get_measured_transmons(schedule: Schedule) -> Dict[int, str]:
+def _get_measured_transmons(schedule: TimeableSchedule) -> Dict[int, str]:
     """Gets the transmon each acquisition channel of the gate-level schedule measures; a
     pulse-level block, a schedule within it, measures none"""
     return {

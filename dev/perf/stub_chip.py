@@ -11,15 +11,19 @@
 # that they have been altered from the originals.
 """The simulated chip with its physics stubbed out, for dev/perf/stub_worker.py"""
 
-from typing import Dict
+from typing import Dict, Hashable
 
 import numpy as np
-from quantify_scheduler.schedules.schedule import ScheduleBase
+from qblox_scheduler.helpers.generate_acq_channels_data import (
+    generate_acq_channels_data,
+)
+from qblox_scheduler.schedules.schedule import TimeableScheduleBase
 
 from libs.quantum_executor.quantify.simulated_chip.engine import (
     _READOUT_PORT,
     AcquiredChannel,
     SimulatedChip,
+    _get_acquisition_indices,
     _get_port_pulses,
     _Readout,
 )
@@ -31,7 +35,7 @@ class StubChip(SimulatedChip):
     """Reads out as the simulated chip does, but every acquisition of the ground state,
     evolving nothing"""
 
-    def run(self, compiled: ScheduleBase) -> Dict[int, AcquiredChannel]:
+    def run(self, compiled: TimeableScheduleBase) -> Dict[Hashable, AcquiredChannel]:
         """Reads out the compiled schedule's acquisitions of the ground state
 
         Args:
@@ -52,4 +56,9 @@ class StubChip(SimulatedChip):
             acquisition: self._get_responses(acquisition, pulses, clocks)
             for acquisition in timeline.acquisitions
         }
-        return self._read_out(timeline, readouts, responses)
+        indices = generate_acq_channels_data(compiled)[1]
+        bins = {
+            acquisition: _get_acquisition_indices(acquisition, indices)
+            for acquisition in timeline.acquisitions
+        }
+        return self._read_out(timeline, readouts, responses, bins)

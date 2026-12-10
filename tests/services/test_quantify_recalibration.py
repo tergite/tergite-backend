@@ -13,7 +13,7 @@
 
 import pytest
 
-pytest.importorskip("quantify_scheduler")
+pytest.importorskip("qblox_scheduler")
 
 from tergite_tuner.utils.types.enums import SPIMode
 

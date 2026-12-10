@@ -14,9 +14,9 @@ clusters or the simulator then run them"""
 
 from typing import List
 
-from quantify_scheduler import Schedule
-from quantify_scheduler.backends.graph_compilation import SerialCompiler
-from quantify_scheduler.device_under_test.quantum_device import QuantumDevice
+from qblox_scheduler.backends.graph_compilation import SerialCompiler
+from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
+from qblox_scheduler.schedules import TimeableSchedule
 
 from libs.device_parameters import BackendConfig
 
@@ -40,7 +40,7 @@ def get_circuit_experiments(
     compiler: SerialCompiler,
     circuits: List[QasmCircuit],
     native_config: NativeQobjConfig,
-) -> List[CircuitExperiment[Schedule]]:
+) -> List[CircuitExperiment[TimeableSchedule]]:
     """Compiles the circuits of a gate-level job to gate-level schedules for the device's
     transmons, each circuit qubit i being the i-th qubit by its number
 
@@ -62,7 +62,7 @@ def get_circuit_experiments(
     element_names = [get_element_name(qubit_id) for qubit_id in qubit_ids]
     edge_names = get_edge_names(device)
     frames = DeviceFrames(dt=dt, frequencies=get_frame_frequencies(device))
-    mirrored_elements = get_mirrored_elements(device, device.hardware_config())
+    mirrored_elements = get_mirrored_elements(device, device.hardware_config)
     compilation_config = get_compilation_config(device)
 
     experiments = []
@@ -78,7 +78,7 @@ def get_circuit_experiments(
             native_config,
             element_names=element_names,
             edge_names=edge_names,
-            calibrated_elements=list(device.elements()),
+            calibrated_elements=list(device.elements),
             frames=frames,
             mirrored_elements=mirrored_elements,
         )

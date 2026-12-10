@@ -15,11 +15,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from quantify_scheduler import Schedule
-from quantify_scheduler.backends.graph_compilation import SerialCompiler
-from quantify_scheduler.enums import BinMode
-from quantify_scheduler.operations.control_flow_library import LoopOperation
-from quantify_scheduler.operations.gate_library import Measure, Reset, X
+from qblox_scheduler.backends.graph_compilation import SerialCompiler
+from qblox_scheduler.enums import BinMode
+from qblox_scheduler.operations.control_flow_library import LoopOperation
+from qblox_scheduler.operations.gate_library import Measure, Reset, X
+from qblox_scheduler.schedules import TimeableSchedule
 from tergite_tuner.utils.types.enums import MeasurementMode
 
 from libs.quantum_executor.base.circuits import QasmCircuit
@@ -77,24 +77,25 @@ def test_a_device_with_a_chip_plays_its_circuits_on_it(executor, mocker):
 
 
 @pytest.mark.parametrize(
-    "bin_mode, loops, expected_dims",
+    "bin_mode, loops, expected_shape",
     [
-        (BinMode.AVERAGE, 0, ("acq_index_0",)),
-        (BinMode.APPEND, 0, ("repetition", "acq_index_0")),
-        (BinMode.APPEND, 4, ("repetition", "loop_repetition")),
+        (BinMode.AVERAGE_APPEND, 0, (2,)),
+        (BinMode.APPEND, 0, (600,)),
+        (BinMode.APPEND, 4, (2400,)),
     ],
 )
-def test_the_clusters_return_the_chips_acquisitions_as_quantify_shapes_them(
-    executor, tmp_path, bin_mode, loops, expected_dims
+def test_the_clusters_return_the_chips_acquisitions_as_qblox_scheduler_shapes_them(
+    executor, tmp_path, bin_mode, loops, expected_shape
 ):
+    """In one dimension, the acquisitions of each repetition one after the other"""
     device = get_clusters_device("test_simulated_clusters", tmp_path)
-    shot = Schedule("shot")
+    shot = TimeableSchedule("shot")
     shot.add(Reset("q12"))
     shot.add(X("q12"))
-    shot.add(Measure("q12", acq_index=0, bin_mode=bin_mode))
+    shot.add(Measure("q12", coords={"acq_index": 0}, bin_mode=bin_mode))
     shot.add(Reset("q12"))
-    shot.add(Measure("q12", acq_index=1, bin_mode=bin_mode))
-    schedule = Schedule("test", repetitions=300)
+    shot.add(Measure("q12", coords={"acq_index": 1}, bin_mode=bin_mode))
+    schedule = TimeableSchedule("test", repetitions=300)
     schedule.add(LoopOperation(body=shot, repetitions=loops) if loops else shot)
     compiled = SerialCompiler("test").compile(
         schedule, config=device.generate_compilation_config()
@@ -108,9 +109,12 @@ def test_the_clusters_return_the_chips_acquisitions_as_quantify_shapes_them(
     values = coordinator.retrieve_acquisition()[0]
     coordinator.stop()
 
-    assert values.dims == expected_dims
-    shots = np.asarray(values).reshape(-1, 2)
-    expected = executor._chip.run(compiled)[0].values.reshape(-1, 2)
+    assert values.dims == ("acq_index_0",)
+    assert values.shape == expected_shape
+    acq_index = values["acq_index"].values
+    shots = np.stack([np.asarray(values)[acq_index == index] for index in (0, 1)], 1)
+    # the chip's values, one acquisition's after the other's
+    expected = executor._chip.run(compiled)[0].values.reshape(2, -1).T
     # the chip's |1> and |0> responses, whatever the noise of its shots
     assert np.allclose(shots.mean(axis=0), expected.mean(axis=0), atol=2e-3)
     assert abs(shots[:, 0].mean() - shots[:, 1].mean()) > 5e-3

@@ -18,8 +18,8 @@ from typing import Any, Dict, Optional, Tuple, Unpack
 
 import toml
 from qblox_instruments import Cluster
-from quantify_scheduler.device_under_test.quantum_device import QuantumDevice
-from quantify_scheduler.instrument_coordinator import InstrumentCoordinator
+from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
+from qblox_scheduler.instrument_coordinator import InstrumentCoordinator
 from tergite_tuner import NodeEnum, SessionContext, read_result, run_node
 from tergite_tuner.config.session import SessionOptions
 

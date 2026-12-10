@@ -1,6 +1,6 @@
 # This code is part of Tergite
 #
-# (C) Chalmers Next Labs (2025)
+# (C) Chalmers Next Labs (2025, 2026)
 #
 # This code is licensed under the Apache License, Version 2.0. You may
 # obtain a copy of this license in the LICENSE.txt file in the root directory
@@ -11,6 +11,7 @@
 # that they have been altered from the originals.
 
 import json
+import logging
 import re
 from os import PathLike
 from typing import Dict, Optional, Union
@@ -23,7 +24,7 @@ from pydantic import (
     RootModel,
     field_validator,
 )
-from quantify_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfig
+from qblox_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfig
 
 ALLOWED_TOP_LEVEL_INSTRUMENTS = {
     "Cluster",
@@ -37,6 +38,8 @@ ALLOWED_MODULE_TYPES = {"QCM", "QRM", "QCM_RF", "QRM_RF", "QTM"}
 CLUSTER_NAME_REGEX = re.compile(r"^cluster[A-Za-z0-9]+$", re.IGNORECASE)
 SPI_RACK_INSTRUMENT_TYPE = "SPI-Rack"
 CLUSTER_INSTRUMENT_TYPE = "Cluster"
+# the quantify config's config_type, which quantify-scheduler took as the class's import path
+QBLOX_CONFIG_TYPE = QbloxHardwareCompilationConfig.__name__
 
 
 class ModuleConfig(BaseModel):
@@ -180,7 +183,9 @@ class QuantifyMetadata(RootModel[Dict[str, InstrumentConfig]]):
 def load_quantify_config(
     file_path: Union[PathLike, str],
 ) -> QbloxHardwareCompilationConfig:
-    """Loads the quantify config json file to QbloxHardwareCompilationConfig
+    """Loads the quantify config json file to QbloxHardwareCompilationConfig; a config_type
+    of quantify-scheduler's, the class's import path, is taken as qblox-scheduler's bare
+    class name, with a warning
 
     Args:
         file_path: path to the quantify config json file
@@ -191,4 +196,11 @@ def load_quantify_config(
     with open(file_path) as file:
         config = json.load(file)
 
+    config_type = str(config.get("config_type", ""))
+    if config_type.endswith(f".{QBLOX_CONFIG_TYPE}"):
+        logging.warning(
+            f"the quantify config's config_type {config_type!r} is deprecated; "
+            f"use {QBLOX_CONFIG_TYPE!r}"
+        )
+        config["config_type"] = QBLOX_CONFIG_TYPE
     return QbloxHardwareCompilationConfig.model_validate(config)

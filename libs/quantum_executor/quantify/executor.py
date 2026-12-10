@@ -2,6 +2,7 @@
 #
 # (C) Axel Andersson (2022)
 # (C) Martin Ahindura (2025)
+# (C) Copyright Chalmers Next Labs AB 2026
 #
 # This code is licensed under the Apache License, Version 2.0. You may
 # obtain a copy of this license in the LICENSE.txt file in the root directory
@@ -19,21 +20,24 @@
 This module implements the quantify executor.
 """
 
+import asyncio
 import logging
 import os
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+import numpy as np
 import qblox_instruments
 import toml
+import xarray as xr
+from qblox_scheduler.analysis.data_handling import OutputDirectoryManager
+from qblox_scheduler.backends.graph_compilation import SerialCompiler
+from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
+from qblox_scheduler.instrument_coordinator import InstrumentCoordinator
+from qblox_scheduler.instrument_coordinator.components.qblox import ClusterComponent
+from qblox_scheduler.schedules import TimeableSchedule
 from qcodes import Instrument
-from quantify_core.data.handling import set_datadir
-from quantify_scheduler import Schedule
-from quantify_scheduler.backends.graph_compilation import SerialCompiler
-from quantify_scheduler.device_under_test.quantum_device import QuantumDevice
-from quantify_scheduler.instrument_coordinator import InstrumentCoordinator
-from quantify_scheduler.instrument_coordinator.components.qblox import ClusterComponent
 from tergite_tuner.utils.types.enums import MeasurementMode, SPIMode
 from threadpoolctl import threadpool_limits
 
@@ -116,7 +120,7 @@ class QuantifyExecutor(QuantumExecutor):
         self.device_name = backend_config.general_config.name
         self.is_cluster_reset_allowed = is_cluster_reset_allowed
 
-        set_datadir(data_dir)
+        OutputDirectoryManager.set_datadir(data_dir)
         super().__init__(data_dir=data_dir, backend_config=backend_config)
         self._experiment_delay = self.quantify_metadata.experiment_delay
         self._chip = _get_simulated_chip(backend_config, self.quantify_metadata)
@@ -132,8 +136,8 @@ class QuantifyExecutor(QuantumExecutor):
             should_reset_clusters=should_reset and is_cluster_reset_allowed
         )
         self._compiler = SerialCompiler(name=f"{self.device_name}_compiler")
-        self._quantum_device = _get_quantum_device(
-            self.device_name, self.quantify_config
+        self._quantum_device = QuantumDevice(
+            self.device_name, hardware_config=self.quantify_config
         )
         apply_calibration(self._quantum_device, backend_config)
 
@@ -178,7 +182,7 @@ class QuantifyExecutor(QuantumExecutor):
 
     def to_circuit_experiments(
         self, circuits: List[QasmCircuit], native_config: NativeQobjConfig, /
-    ) -> List[CircuitExperiment[Schedule]]:
+    ) -> List[CircuitExperiment[TimeableSchedule]]:
         """Compiles the circuits of a gate-level job to gate-level schedules for the
         device's transmons, each circuit qubit i being the i-th qubit by its number
 
@@ -202,7 +206,7 @@ class QuantifyExecutor(QuantumExecutor):
 
     def run_native(
         self,
-        experiment: CircuitExperiment[Schedule],
+        experiment: CircuitExperiment[TimeableSchedule],
         *,
         native_config: NativeQobjConfig,
         logger: ExperimentLogger,
@@ -235,9 +239,7 @@ class QuantifyExecutor(QuantumExecutor):
         self._coordinator.prepare(compiled_schedule)
         self._coordinator.start()
         self._coordinator.wait_done(timeout_sec=10)
-        results = self._coordinator.retrieve_acquisition()
-
-        return results
+        return _to_acq_index_layout(self._coordinator.retrieve_acquisition())
 
     def _get_coordinator(self, should_reset_clusters: bool) -> InstrumentCoordinator:
         """Gets the coordinator of the executor's clusters, cached across executors of the
@@ -257,7 +259,7 @@ class QuantifyExecutor(QuantumExecutor):
         # FIXME: This global is unnatural but QCoDeS' delegation force us to make
         #   all instruments globals
         self.__class__._close_cached_instruments()
-        qblox_instruments.Cluster.close_all()
+        _close_all_clusters()
 
         # FIXME: Saving to the class variable just to escape the garbage collector
         #   since QCoDeS already keeps these instruments as globals
@@ -338,7 +340,7 @@ class QuantifyExecutor(QuantumExecutor):
         #   Unfortunately, this means closing one instance of this class closes
         #   all clusters of all other instances. But if we don't, __init__ will be a problem
         #   especially in automated tests
-        qblox_instruments.Cluster.close_all()
+        _close_all_clusters()
         self._coordinator.close_all()
         self.__class__._non_gc_instruments.clear()
 
@@ -450,17 +452,6 @@ def _get_spi_options(metadata: QuantifyMetadata) -> Dict[str, Any]:
     return {"spi_mode": SPIMode.real, "spi_serial_port": rack.port}
 
 
-def _get_quantum_device(name: str, quantify_config: Any) -> QuantumDevice:
-    """Gets the quantum device of the name, which QCoDeS keeps once made, with the
-    hardware config"""
-    try:
-        device = Instrument.find_instrument(name, QuantumDevice)
-    except KeyError:
-        device = QuantumDevice(name)
-    device.hardware_config(quantify_config)
-    return device
-
-
 def _get_recalibration_cluster(
     metadata: QuantifyMetadata,
 ) -> Optional[Tuple[str, InstrumentConfig]]:
@@ -492,3 +483,51 @@ def _check_tuner_configs_exist(*files: Path | os.PathLike[str]) -> None:
     for file in files:
         if not Path(file).exists():
             raise FileNotFoundError(f"tergite-tuner's config {file} not found")
+
+
+def _to_acq_index_layout(dataset: xr.Dataset) -> xr.Dataset:
+    """Lays out each channel's acquisitions as quantify-scheduler did:
+    ``(repetition, acq_index_<channel>)`` when appended, ``(acq_index_<channel>,)`` when
+    averaged
+
+    qblox-scheduler returns them flat, their repetitions and indices as coordinates.
+    """
+    laid_out = xr.Dataset()
+    for channel in dataset.data_vars:
+        data = dataset[channel]
+        acq_index = data["acq_index"].values.astype(int)
+        dim = f"acq_index_{channel}"
+        if "repetition" not in data.coords:
+            order = np.argsort(acq_index, kind="stable")
+            laid_out[channel] = ((dim,), data.values[order])
+            continue
+
+        repetition = data["repetition"].values.astype(int)
+        values = np.empty((repetition.max() + 1, acq_index.max() + 1), data.dtype)
+        values[repetition, acq_index] = data.values
+        laid_out[channel] = (("repetition", dim), values)
+    return laid_out
+
+
+def _close_all_clusters() -> None:
+    """Closes every cluster QCoDeS keeps, and the event loops of their transports, their
+    modules' too, which qblox-instruments leaves open, three file descriptors each"""
+    loops = [
+        loop
+        for cluster in qblox_instruments.Cluster.instances()
+        for loop in _get_event_loops(cluster)
+    ]
+    qblox_instruments.Cluster.close_all()
+    for loop in loops:
+        if not loop.is_running() and not loop.is_closed():
+            loop.close()
+
+
+def _get_event_loops(
+    cluster: qblox_instruments.Cluster,
+) -> List[asyncio.AbstractEventLoop]:
+    """Gets the event loops of the cluster's transport and its modules'"""
+    transport = getattr(cluster, "_transport", None)
+    modules = getattr(transport, "_modules", None) or {}
+    loops = [getattr(each, "loop", None) for each in [transport, *modules.values()]]
+    return [loop for loop in loops if isinstance(loop, asyncio.AbstractEventLoop)]
