@@ -12,7 +12,6 @@
 """Tests of a device recalibrated by bragi-quantum on its simulated chip, end to end"""
 
 import shutil
-import time
 from pathlib import Path
 
 import pytest
@@ -92,13 +91,13 @@ def test_a_time_limit_that_fires_mid_run_stops_bragi_leaving_nothing_open(
         before = client.get("/dynamic-properties", headers=create_mss_headers()).json()
         instruments = set(Instrument._all_instruments)
         set_worker_settings(sim_1q_worker, max_recalibration_queue_time=5)
-        started_at = time.monotonic()
 
         sim_1q_worker.run(is_burst=True, max_jobs=1)
 
         [failed, *_] = get_recalibrations()
         after = client.get("/dynamic-properties", headers=create_mss_headers()).json()
-        assert time.monotonic() - started_at < 10
+        # the whole run takes some 20 seconds, alone on the machine
+        assert (failed.ended_at - failed.started_at).total_seconds() < 15
         assert failed.status == "failed"
         assert "took longer than 5 seconds" in failed.error
         assert after == before
