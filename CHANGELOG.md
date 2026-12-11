@@ -9,6 +9,9 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ### Changed
 
+- Changed tergite-tuner from a dependency to the `tuner` extra, `pip install "tergite-backend[tuner]"`, and added the
+  `BCC_CALIBRATOR` setting, `tuner` by default or `none`; a device whose calibrator is not installed refuses to start
+
 - Changed the scheduler from quantify-scheduler, which is no longer maintained, to qblox-scheduler 1.0.0b6. The quantify
   config's `config_type` is now `"QbloxHardwareCompilationConfig"`; quantify-scheduler's import path of it still loads,
   with a deprecation warning

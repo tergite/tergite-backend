@@ -156,6 +156,19 @@ class QuantifyMetadata(RootModel[Dict[str, InstrumentConfig]]):
                     )
         return v
 
+    def get_spi_rack(self) -> Optional[InstrumentConfig]:
+        """Gets the config of the SPI rack the metadata lists
+
+        Returns:
+            the SPI rack's config, or None if it lists none
+        """
+        racks = [
+            conf
+            for conf in self.root.values()
+            if conf.instrument_type == SPI_RACK_INSTRUMENT_TYPE
+        ]
+        return racks[0] if racks else None
+
     @classmethod
     def from_yaml(cls, file_path: Union[PathLike, str]) -> "QuantifyMetadata":
         """Loads the metadata from a YAML file

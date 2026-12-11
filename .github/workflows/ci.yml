@@ -29,7 +29,7 @@ jobs:
           enable-cache: true
       - name: Run tests
         run: |
-          uv sync --dev
+          uv sync --dev --extra tuner
           uv run ruff format --check
           uv run ruff check
           uv run pytest tests -n 4 --dist=worksteal -m "not real_time"

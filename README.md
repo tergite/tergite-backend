@@ -42,9 +42,12 @@ cd tergite-backend
 - Install the dependencies and activate the environment
 
 ```shell
-uv sync --dev
+uv sync --dev --extra tuner
 source .venv/bin/activate
 ```
+
+  `--extra tuner` installs tergite-tuner, which recalibrates the device; see
+  [Calibrators](docs/configuration.md#calibrators) for the others.
 
 - Generate the backend's key pair. MSS checks the backend's events with its public key.
 

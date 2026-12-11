@@ -76,7 +76,7 @@ def quantify_rest_client(
         new=MockQuantifyExecutor,
     )
     mocker.patch(
-        "libs.quantum_executor.quantify.utils.calibration.run_node",
+        "libs.quantum_executor.quantify.calibrators.tuner.run_node",
         new=mock_run_node,
     )
     import settings
@@ -132,7 +132,8 @@ def _keep_simulated_calibration(mocker) -> None:
     """Makes a simulated device's recalibration, which each device runs as it starts, keep
     its seed's calibration rather than run tergite-tuner for minutes"""
     mocker.patch(
-        "libs.quantum_executor.quantify.executor.recalibrate", return_value=None
+        "libs.quantum_executor.quantify.calibrators.tuner.recalibrate",
+        return_value=None,
     )
 
 

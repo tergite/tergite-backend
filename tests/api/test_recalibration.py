@@ -112,7 +112,7 @@ def test_a_recalibration_starts_from_the_tuners_results_of_the_last(
         return mock_run_node(*args, **options)
 
     mocker.patch(
-        "libs.quantum_executor.quantify.utils.calibration.run_node",
+        "libs.quantum_executor.quantify.calibrators.tuner.run_node",
         side_effect=run_node,
     )
     results_file = Path(quantify_seed_file).with_suffix(".tuner.json")

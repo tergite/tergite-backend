@@ -67,6 +67,20 @@ declares more is refused at upload with 422.
 _NOTE: You don't need to pass the `.env` file, the `backend_config.toml` file or the quantify files to the 
 start script as these are automatically loaded for you._  
 
+### Calibrators
+
+A device recalibrates with the calibrator `BCC_CALIBRATOR` names, which the backend's extra
+of the same name installs; the core backend installs none:
+
+| `BCC_CALIBRATOR` | Install | Recalibrates with |
+| --- | --- | --- |
+| `tuner` (default) | `pip install "tergite-backend[tuner]"` | tergite-tuner, from `BCC_CALIBRATION_DEVICE_CONFIG_FILE`, `BCC_CALIBRATION_SPI_CONFIG_FILE` and `BCC_CALIBRATION_NODE_CONFIG_FILE` |
+| `none` | `pip install tergite-backend` | nothing: the device keeps its seed's calibration |
+
+A device whose calibrator is not installed refuses to start, naming the extra to install.
+The calibrator runs on the device's own cluster, instrument coordinator and quantum device,
+and leaves them open.
+
 #### Pulse-level Limits
 
 A device runs pulse-level jobs, OpenQASM 3 with OpenPulse `cal` blocks and `defcal`s, only

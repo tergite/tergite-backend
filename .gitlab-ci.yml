@@ -28,7 +28,7 @@ tests:
     UV_CACHE_DIR: "$CI_PROJECT_DIR/.cache/uv"
   script:
     # Install project dependencies
-    - uv sync --dev
+    - uv sync --dev --extra tuner
     - source .venv/bin/activate
     # Check formatting
     - ruff format --check

@@ -16,11 +16,13 @@
 an edge for each coupler, set from the backend's calibration"""
 
 import math
-from typing import Dict, List, Literal, Optional, Set, Tuple
+from typing import Dict, List, Literal, NamedTuple, Optional, Protocol, Set, Tuple
 
 from qblox_scheduler.backends.graph_compilation import OperationCompilationConfig
 from qblox_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfig
+from qblox_scheduler.device_under_test.edge import Edge
 from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
+from qblox_scheduler.device_under_test.transmon_element import BasicTransmonElement
 from qblox_scheduler.operations.pulse_library import (
     IdlePulse,
     ShiftClockPhase,
@@ -29,9 +31,6 @@ from qblox_scheduler.operations.pulse_library import (
 from qblox_scheduler.resources import ClockResource
 from qblox_scheduler.schedules import TimeableSchedule
 from qblox_scheduler.structure.model import Numbers, Parameter, SchedulerSubmodule
-from tergite_tuner.backend import ExtendedCompositeSquareEdge, ExtendedTransmon
-from tergite_tuner.backend.edge import CZ
-from tergite_tuner.lib.utils.schedules import DOWNCONVERT_FREQUENCY
 
 from libs.device_parameters import BackendConfig, DeviceCalibration
 from libs.device_parameters.dtos import (
@@ -45,68 +44,165 @@ from libs.device_parameters.dtos import (
 QBLOX_TIMEGRID_INTERVAL = 4e-9
 # how long a reset waits for the qubit to relax, as the SDK's reset did
 RESET_DURATION = 300e-6
+# the standard deviations a DRAG pulse's duration spans, by which its motzoi, quantify's
+# D_amp, gives qblox-scheduler's beta
+DRAG_NR_SIGMA = 4
 
 
-class CouplerCZ(CZ):
-    """tergite-tuner's CZ parameters, and the wait around the CZ's pulse"""
+class CouplerEdge(Protocol):
+    """A coupler edge whose CZ the backend's calibration sets and its gate-level jobs play,
+    whichever calibrator's edge it is"""
 
+    name: str
+
+    def get_cz_clock_frequency(self) -> float:
+        """Gets the frequency the CZ's flux pulse plays at, in hertz"""
+
+    def set_cz(self, cz: "CZSettings") -> None:
+        """Sets the CZ's pulse, waits, frequency and phase corrections"""
+
+
+class CZSettings(NamedTuple):
+    """A coupler's CZ: a soft square pulse on its flux port, between two waits, then a
+    phase correction of each transmon, in degrees"""
+
+    amplitude: float
+    duration: float
+    wait: float
+    frequency: float
+    parent_phase: float
+    child_phase: float
+
+
+class DeviceElements(NamedTuple):
+    """The transmon and coupler edge classes of a quantum device, which the calibrator that
+    calibrates it in place runs on"""
+
+    transmon: type[BasicTransmonElement]
+    edge: type[Edge]
+
+
+class CoreCZ(SchedulerSubmodule):
+    """The CZ of a coupler edge that no calibrator calibrates"""
+
+    square_amp: float = Parameter(
+        docstring="The amplitude of the CZ's soft square pulse.",
+        unit="V",
+        initial_value=0.0,
+        vals=Numbers(min_value=0, max_value=1e12, allow_nan=True),
+    )
+    square_duration: float = Parameter(
+        docstring="The duration of the CZ's soft square pulse.",
+        unit="s",
+        initial_value=0.0,
+        vals=Numbers(min_value=0, max_value=1e12, allow_nan=True),
+    )
     wait: float = Parameter(
         docstring="The wait before and after the CZ's pulse.",
         unit="s",
         initial_value=0.0,
         vals=Numbers(min_value=0, max_value=1e12, allow_nan=True),
     )
+    frequency: float = Parameter(
+        docstring="The frequency the CZ's flux pulse plays at.",
+        unit="Hz",
+        initial_value=math.nan,
+        vals=Numbers(allow_nan=True),
+    )
+    parent_phase_correction: float = Parameter(
+        docstring="The phase correction of the parent transmon after the pulse.",
+        unit="degrees",
+        initial_value=0.0,
+        vals=Numbers(min_value=-1e12, max_value=1e12, allow_nan=True),
+    )
+    child_phase_correction: float = Parameter(
+        docstring="The phase correction of the child transmon after the pulse.",
+        unit="degrees",
+        initial_value=0.0,
+        vals=Numbers(min_value=-1e12, max_value=1e12, allow_nan=True),
+    )
 
 
-class CouplerEdge(ExtendedCompositeSquareEdge):
-    """A tunable coupler between two transmons, named {parent}_{child}, with tergite-tuner's
-    CZ parameters, which a recalibration sets; its CZ is a soft square pulse on its flux
-    port at its frequency, between two waits, followed by a phase correction of each
-    transmon"""
+class CoreCouplerEdge(Edge):
+    """A tunable coupler between two transmons, named {parent}_{child}, of a device that
+    no calibrator calibrates; its CZ is the backend's"""
 
-    edge_type: Literal["CouplerEdge"] = "CouplerEdge"
-    cz: CouplerCZ
+    edge_type: Literal["CoreCouplerEdge"] = "CoreCouplerEdge"
+    cz: CoreCZ
 
     def get_cz_clock_frequency(self) -> float:
-        """Gets the frequency of the CZ's clock, in hertz, which tergite-tuner keeps as
-        its offset from the downconversion frequency
+        """Gets the frequency the CZ's flux pulse plays at
 
         Returns:
-            the frequency the CZ's flux pulse plays at
+            the frequency, in hertz
         """
-        return DOWNCONVERT_FREQUENCY - self.clock_freqs.cz_freq
+        return self.cz.frequency
 
-    def set_cz_clock_frequency(self, frequency: float) -> None:
-        """Sets the frequency of the CZ's clock, in hertz
+    def set_cz(self, cz: CZSettings) -> None:
+        """Sets the CZ's pulse, waits, frequency and phase corrections
 
         Args:
-            frequency: the frequency the CZ's flux pulse plays at
+            cz: the CZ's settings
         """
-        self.clock_freqs.cz_freq = DOWNCONVERT_FREQUENCY - frequency
+        self.cz.square_amp = cz.amplitude
+        self.cz.square_duration = cz.duration
+        self.cz.wait = cz.wait
+        self.cz.frequency = cz.frequency
+        self.cz.parent_phase_correction = cz.parent_phase
+        self.cz.child_phase_correction = cz.child_phase
 
     def generate_edge_config(self) -> Dict[str, Dict[str, OperationCompilationConfig]]:
-        """Gets the compilation config of this edge's operations, its CZ the backend's
+        """Gets the compilation config of this edge's CZ
 
         Returns:
-            the operations' compilation configs, keyed by this edge's name
+            the CZ's compilation config, keyed by this edge's name
         """
-        config = super().generate_edge_config()
-        config[self.name]["CZ"] = OperationCompilationConfig(
-            factory_func=get_cz_schedule,
-            factory_kwargs={
-                "square_amp": self.cz.square_amp,
-                "square_duration": self.cz.square_duration,
-                "square_port": f"{self.name}:fl",
-                "square_clock": f"{self.name}.cz",
-                "square_freq": self.get_cz_clock_frequency(),
-                "wait_duration": self.cz.wait,
-                "parent_phase": self.cz.parent_phase_correction,
-                "parent_clock": f"{self.parent_element_name}.01",
-                "child_phase": self.cz.child_phase_correction,
-                "child_clock": f"{self.child_element_name}.01",
-            },
-        )
-        return config
+        return {
+            self.name: {
+                "CZ": get_cz_config(
+                    self,
+                    CZSettings(
+                        amplitude=self.cz.square_amp,
+                        duration=self.cz.square_duration,
+                        wait=self.cz.wait,
+                        frequency=self.get_cz_clock_frequency(),
+                        parent_phase=self.cz.parent_phase_correction,
+                        child_phase=self.cz.child_phase_correction,
+                    ),
+                )
+            }
+        }
+
+
+# the elements of a device that no calibrator calibrates
+CORE_ELEMENTS = DeviceElements(transmon=BasicTransmonElement, edge=CoreCouplerEdge)
+
+
+def get_cz_config(edge: Edge, cz: CZSettings) -> OperationCompilationConfig:
+    """Gets the compilation config of a coupler edge's CZ, as the backend plays it
+
+    Args:
+        edge: the coupler edge
+        cz: its CZ's settings
+
+    Returns:
+        the compilation config of its CZ operation
+    """
+    return OperationCompilationConfig(
+        factory_func=get_cz_schedule,
+        factory_kwargs={
+            "square_amp": cz.amplitude,
+            "square_duration": cz.duration,
+            "square_port": f"{edge.name}:fl",
+            "square_clock": f"{edge.name}.cz",
+            "square_freq": cz.frequency,
+            "wait_duration": cz.wait,
+            "parent_phase": cz.parent_phase,
+            "parent_clock": f"{edge.parent_element_name}.01",
+            "child_phase": cz.child_phase,
+            "child_clock": f"{edge.child_element_name}.01",
+        },
+    )
 
 
 def get_cz_schedule(
@@ -176,7 +272,11 @@ def get_element_name(qubit_id: int) -> str:
     return f"q{qubit_id:02d}"
 
 
-def apply_calibration(device: QuantumDevice, backend_config: BackendConfig) -> None:
+def apply_calibration(
+    device: QuantumDevice,
+    backend_config: BackendConfig,
+    elements: DeviceElements = CORE_ELEMENTS,
+) -> None:
     """Sets the device's transmons and coupler edges from the backend's calibration, the
     device holding those alone, whatever it held before; a device without a calibration
     is left without them
@@ -184,16 +284,18 @@ def apply_calibration(device: QuantumDevice, backend_config: BackendConfig) -> N
     Args:
         device: the quantum device that gate-level jobs compile against
         backend_config: the backend's config, with its calibration
+        elements: the classes of the transmons and edges, those of the calibrator that
+            calibrates the device in place; by default, those of none
     """
-    transmons: List[ExtendedTransmon] = []
-    edges: List[CouplerEdge] = []
+    transmons: List[BasicTransmonElement] = []
+    edges: List[Edge] = []
     if backend_config.calibration_config is not None:
         calibration = DeviceCalibration.from_config(backend_config)
         resonators = {
             resonator.id: resonator for resonator in calibration.resonators or []
         }
         for qubit in calibration.qubits:
-            transmon = ExtendedTransmon(get_element_name(qubit.id))
+            transmon = elements.transmon(get_element_name(qubit.id))
             _set_transmon(transmon, qubit, resonators.get(qubit.id))
             transmons.append(transmon)
 
@@ -202,7 +304,9 @@ def apply_calibration(device: QuantumDevice, backend_config: BackendConfig) -> N
             parent_id, child_id = _get_coupler_qubit_ids(coupler)
             if not {parent_id, child_id} <= qubit_ids:
                 continue
-            edge = CouplerEdge(get_element_name(parent_id), get_element_name(child_id))
+            edge = elements.edge(
+                get_element_name(parent_id), get_element_name(child_id)
+            )
             _set_edge(
                 edge, coupler, is_parent_control=_is_parent_control(coupler, parent_id)
             )
@@ -292,7 +396,7 @@ def get_mirrored_elements(
 
 
 def _set_transmon(
-    transmon: ExtendedTransmon,
+    transmon: BasicTransmonElement,
     qubit: QubitCalibration,
     resonator: Optional[ResonatorCalibration],
 ) -> None:
@@ -300,9 +404,10 @@ def _set_transmon(
     leaving the defaults of what they lack"""
     transmon.reset.duration = RESET_DURATION
     _set_if_given(transmon.rxy, "amp180", qubit.pi_pulse_amplitude)
-    _set_if_given(transmon.rxy, "motzoi", qubit.pi_pulse_motzoi)
     if qubit.pi_pulse_duration is not None:
         transmon.rxy.duration = _to_timegrid(qubit.pi_pulse_duration.value)
+    if qubit.pi_pulse_motzoi is not None:
+        _set_motzoi(transmon, qubit.pi_pulse_motzoi.value)
     _set_if_given(transmon.clock_freqs, "f01", qubit.frequency)
     if qubit.frequency is not None and qubit.anharmonicity is not None:
         transmon.clock_freqs.f12 = qubit.frequency.value + qubit.anharmonicity.value
@@ -322,8 +427,8 @@ def _set_transmon(
 
 def _set_elements(
     device: QuantumDevice,
-    transmons: List[ExtendedTransmon],
-    edges: List[CouplerEdge],
+    transmons: List[BasicTransmonElement],
+    edges: List[Edge],
 ) -> None:
     """Makes the device hold the transmons and edges alone, in place of those it held"""
     remove_elements(device)
@@ -346,25 +451,38 @@ def _set_edge(
     and a constant part, and names its phase corrections by control and target"""
     rise = _get_value(coupler.cz_pulse_duration_rise)
     constant = _get_value(coupler.cz_pulse_duration_constant)
-    edge.cz.square_amp = _get_value(coupler.cz_pulse_amplitude)
-    edge.cz.square_duration = _to_timegrid(rise + constant)
-    edge.cz.wait = _to_timegrid(_get_value(coupler.cz_pulse_duration_before))
-    edge.set_cz_clock_frequency(_get_value(coupler.frequency))
-
     control_phase = math.degrees(_get_value(coupler.control_rz_lambda))
     target_phase = math.degrees(_get_value(coupler.target_rz_lambda))
-    if is_parent_control:
-        edge.cz.parent_phase_correction = control_phase
-        edge.cz.child_phase_correction = target_phase
-    else:
-        edge.cz.parent_phase_correction = target_phase
-        edge.cz.child_phase_correction = control_phase
+    parent_phase, child_phase = (
+        (control_phase, target_phase)
+        if is_parent_control
+        else (target_phase, control_phase)
+    )
+    edge.set_cz(
+        CZSettings(
+            amplitude=_get_value(coupler.cz_pulse_amplitude),
+            duration=_to_timegrid(rise + constant),
+            wait=_to_timegrid(_get_value(coupler.cz_pulse_duration_before)),
+            frequency=_get_value(coupler.frequency),
+            parent_phase=parent_phase,
+            child_phase=child_phase,
+        )
+    )
 
 
 def _is_parent_control(coupler: CouplerCalibration, parent_id: int) -> bool:
     """Whether the coupler's parent qubit, the first of its name, is the control of its CZ,
     as its calibration says, whose phase corrections are by control and target"""
     return int(str(coupler.control_qubit).lstrip("q")) == parent_id
+
+
+def _set_motzoi(transmon: BasicTransmonElement, motzoi: float) -> None:
+    """Sets the DRAG coefficient of the transmon's pulse from the calibration's motzoi,
+    as its own motzoi if its pulse has one, else as qblox-scheduler's beta"""
+    if "motzoi" in type(transmon.rxy).model_fields:
+        transmon.rxy.motzoi = motzoi
+    else:
+        transmon.rxy.beta = motzoi * transmon.rxy.duration / (2 * DRAG_NR_SIGMA)
 
 
 def _set_if_given(

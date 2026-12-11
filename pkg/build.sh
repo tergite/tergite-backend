@@ -28,7 +28,7 @@ cp -R "$(dirname "$(dirname "$(realpath "$python")")")" "$out/python"
 # kernel and data formats, some 400 MB, pruned with what only they need; the tests pass
 # without them
 pruned="pyqt5 pyqt5-qt5 pyqtgraph ipython ipykernel ipywidgets dask plotly pyarrow"
-uv export --frozen --no-dev --no-emit-project --no-hashes \
+uv export --frozen --no-dev --extra tuner --no-emit-project --no-hashes \
 	$(for name in $pruned; do printf -- '--prune %s ' "$name"; done) \
 	-o build/requirements.txt >/dev/null
 # through the sdist, so that the wheel holds nothing a past build left in build/
