@@ -12,6 +12,7 @@
 """Tests of a device recalibrated by bragi-quantum on its simulated chip, end to end"""
 
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,8 @@ from libs.device_parameters import BackendConfig
 from tests.utils.api import create_mss_headers
 from tests.utils.env import TEST_SIMQ1_BACKEND_SETTINGS_FILE
 from tests.utils.fixtures import get_fixture_path
+from tests.utils.recalibrations import get_recalibrations
+from tests.utils.workers import set_worker_settings
 
 pytest.importorskip("bragi_quantum.experiments.simulation")
 
@@ -78,4 +81,25 @@ def test_bragi_recalibrates_the_device_from_its_chip(
             != before["discriminators"]["lda"]["q12"]
         )
         assert sim_1q_seed_file.with_suffix(".bragi.json").exists()
+        assert set(Instrument._all_instruments) == instruments
+
+
+@pytest.mark.timeout(_TIMEOUT)
+def test_a_time_limit_that_fires_mid_run_stops_bragi_leaving_nothing_open(
+    sim_1q_rest_client, sim_1q_worker
+):
+    with sim_1q_rest_client as client:
+        before = client.get("/dynamic-properties", headers=create_mss_headers()).json()
+        instruments = set(Instrument._all_instruments)
+        set_worker_settings(sim_1q_worker, max_recalibration_queue_time=5)
+        started_at = time.monotonic()
+
+        sim_1q_worker.run(is_burst=True, max_jobs=1)
+
+        [failed, *_] = get_recalibrations()
+        after = client.get("/dynamic-properties", headers=create_mss_headers()).json()
+        assert time.monotonic() - started_at < 10
+        assert failed.status == "failed"
+        assert "took longer than 5 seconds" in failed.error
+        assert after == before
         assert set(Instrument._all_instruments) == instruments

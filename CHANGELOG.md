@@ -25,6 +25,8 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 - Fixed the simulated chip turning a clock's phase shift the other way from the clusters, so that a Ramsey that
   emulates its detuning with shifts ended twice as far off; tergite-tuner's CZ phase corrections now miss on it
+- Fixed a recalibration running on past `BCC_MAX_RECALIBRATION_QUEUE_TIME` when its calibrator caught the time limit's
+  error, as a calibration's fits catch every `Exception`
 
 ## [2026.12.0-rc.1] - 2026-12-04
 

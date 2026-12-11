@@ -16,6 +16,12 @@
 from typing import Optional
 
 
+class TimeLimitReached(BaseException):
+    """Raised into a block that ran past its time limit; a BaseException, so that the
+    block's own except-Exception handlers, such as a calibration's fits', cannot swallow
+    it and run on with no limit left"""
+
+
 class BaseBccException(Exception):
     """The base of BCC's errors, whose message is its string"""
 
