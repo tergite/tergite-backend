@@ -17,7 +17,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from os import PathLike
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Any, Literal, Mapping, Optional
 
 from qblox_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfig
 from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
@@ -106,6 +106,19 @@ class Calibrator(ABC):
         Returns:
             the new calibration
         """
+
+    def get_rough_parameters(self, name: str, is_coupler: bool) -> Mapping[str, Any]:
+        """Gets the rough parameters of an element of the device, which it takes before
+        the calibration, as the calibrator starts from them where the calibration has none
+
+        Args:
+            name: the element's name, e.g. q12 or q12_q13
+            is_coupler: whether it is a coupler's edge
+
+        Returns:
+            its parameters, each {submodule}.{parameter}; none by default
+        """
+        return {}
 
 
 def get_calibrator(

@@ -154,7 +154,7 @@ class QuantifyExecutor(QuantumExecutor):
         self._elements = (
             self._calibrator.elements if self._calibrator is not None else CORE_ELEMENTS
         )
-        apply_calibration(self._quantum_device, backend_config, self._elements)
+        self._apply_calibration()
 
     def recalibrate(self, **kwargs) -> DeviceCalibration | None:
         """Recalibrates the executor
@@ -188,7 +188,7 @@ class QuantifyExecutor(QuantumExecutor):
             self.backend_config = self.backend_config.model_copy(
                 update={"calibration_config": results.to_calibration_config()}
             )
-            apply_calibration(self._quantum_device, self.backend_config, self._elements)
+            self._apply_calibration()
         return results
 
     def add_pulse_calibration(
@@ -269,6 +269,20 @@ class QuantifyExecutor(QuantumExecutor):
         self._coordinator.start()
         self._coordinator.wait_done(timeout_sec=10)
         return _to_acq_index_layout(self._coordinator.retrieve_acquisition())
+
+    def _apply_calibration(self) -> None:
+        """Sets the quantum device's elements, of the calibrator's classes, from the
+        backend config's calibration and the calibrator's rough parameters"""
+        apply_calibration(
+            self._quantum_device,
+            self.backend_config,
+            self._elements,
+            get_rough_parameters=(
+                self._calibrator.get_rough_parameters
+                if self._calibrator is not None
+                else None
+            ),
+        )
 
     def _get_coordinator(self, should_reset_clusters: bool) -> InstrumentCoordinator:
         """Gets the coordinator of the executor's clusters, cached across executors of the

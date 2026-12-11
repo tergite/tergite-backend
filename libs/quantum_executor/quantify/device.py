@@ -15,8 +15,21 @@
 """The quantify device that gate-level jobs compile against: a transmon for each qubit and
 an edge for each coupler, set from the backend's calibration"""
 
+import logging
 import math
-from typing import Dict, List, Literal, NamedTuple, Optional, Protocol, Set, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    List,
+    Literal,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Protocol,
+    Set,
+    Tuple,
+)
 
 from qblox_scheduler.backends.graph_compilation import OperationCompilationConfig
 from qblox_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfig
@@ -47,6 +60,12 @@ RESET_DURATION = 300e-6
 # the standard deviations a DRAG pulse's duration spans, by which its motzoi, quantify's
 # D_amp, gives qblox-scheduler's beta
 DRAG_NR_SIGMA = 4
+
+# gets the rough parameters of an element, by its name and whether it is a coupler's edge,
+# each as {submodule}.{parameter}
+RoughParameters = Callable[[str, bool], Mapping[str, Any]]
+
+_logger = logging.getLogger(__name__)
 
 
 class CouplerEdge(Protocol):
@@ -276,6 +295,7 @@ def apply_calibration(
     device: QuantumDevice,
     backend_config: BackendConfig,
     elements: DeviceElements = CORE_ELEMENTS,
+    get_rough_parameters: Optional[RoughParameters] = None,
 ) -> None:
     """Sets the device's transmons and coupler edges from the backend's calibration, the
     device holding those alone, whatever it held before; a device without a calibration
@@ -286,6 +306,9 @@ def apply_calibration(
         backend_config: the backend's config, with its calibration
         elements: the classes of the transmons and edges, those of the calibrator that
             calibrates the device in place; by default, those of none
+        get_rough_parameters: gets each element's rough parameters, which it takes
+            before the calibration, where the calibration has none; a parameter the
+            element lacks is left out
     """
     transmons: List[BasicTransmonElement] = []
     edges: List[Edge] = []
@@ -296,6 +319,8 @@ def apply_calibration(
         }
         for qubit in calibration.qubits:
             transmon = elements.transmon(get_element_name(qubit.id))
+            if get_rough_parameters is not None:
+                _set_parameters(transmon, get_rough_parameters(transmon.name, False))
             _set_transmon(transmon, qubit, resonators.get(qubit.id))
             transmons.append(transmon)
 
@@ -307,6 +332,8 @@ def apply_calibration(
             edge = elements.edge(
                 get_element_name(parent_id), get_element_name(child_id)
             )
+            if get_rough_parameters is not None:
+                _set_parameters(edge, get_rough_parameters(edge.name, True))
             _set_edge(
                 edge, coupler, is_parent_control=_is_parent_control(coupler, parent_id)
             )
@@ -474,6 +501,18 @@ def _is_parent_control(coupler: CouplerCalibration, parent_id: int) -> bool:
     """Whether the coupler's parent qubit, the first of its name, is the control of its CZ,
     as its calibration says, whose phase corrections are by control and target"""
     return int(str(coupler.control_qubit).lstrip("q")) == parent_id
+
+
+def _set_parameters(element: Any, parameters: Mapping[str, Any]) -> None:
+    """Sets the element's parameters, each {submodule}.{parameter}, those it lacks left
+    out"""
+    for path, value in parameters.items():
+        submodule_name, _, parameter = path.partition(".")
+        submodule = element.submodules.get(submodule_name)
+        if submodule is None or parameter not in type(submodule).model_fields:
+            _logger.debug(f"{element.name} has no {path}; left out")
+            continue
+        setattr(submodule, parameter, value)
 
 
 def _set_motzoi(transmon: BasicTransmonElement, motzoi: float) -> None:

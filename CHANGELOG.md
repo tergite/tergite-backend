@@ -7,6 +7,11 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+### Added
+
+- Added the `bragi` extra and `BCC_CALIBRATOR="bragi"`, which recalibrates the device with bragi-quantum on its own
+  cluster and quantum device, from the tuner's device and SPI configs
+
 ### Changed
 
 - Changed tergite-tuner from a dependency to the `tuner` extra, `pip install "tergite-backend[tuner]"`, and added the

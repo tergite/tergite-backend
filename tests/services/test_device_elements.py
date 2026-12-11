@@ -31,8 +31,16 @@ _CALIBRATOR_ELEMENTS = {
         "TUNER_ELEMENTS",
         "tergite_tuner",
     ),
+    "bragi": (
+        "libs.quantum_executor.quantify.calibrators.bragi",
+        "BRAGI_ELEMENTS",
+        "bragi_quantum",
+    ),
 }
 _OPERATIONS = ("Rxy", "measure", "reset")
+# what only thresholded and weighted acquisitions read, which gate-level jobs never make,
+# and bragi's transmon leaves unset
+_UNREAD_MEASURE_KWARGS = ("acq_rotation", "acq_threshold", "acq_weights_sampling_rate")
 
 
 @pytest.fixture
@@ -76,7 +84,13 @@ def _get_gate_configs(backend_config: BackendConfig, elements) -> Dict[str, Any]
     return {
         "elements": {
             name: {
-                operation: config.elements[name][operation].factory_kwargs
+                operation: {
+                    key: value
+                    for key, value in config.elements[name][
+                        operation
+                    ].factory_kwargs.items()
+                    if key not in _UNREAD_MEASURE_KWARGS
+                }
                 for operation in _OPERATIONS
             }
             for name in device.elements
