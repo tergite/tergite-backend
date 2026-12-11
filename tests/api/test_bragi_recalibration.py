@@ -71,9 +71,7 @@ def test_bragi_recalibrates_the_device_from_its_chip(
         truth = chip.qubits["q12"].frequency
         [guessed], [found] = before["qubits"], after["qubits"]
         assert after == recalibrated
-        # bragi's Ramsey moves the frequency away from the chip's by as much as its
-        # spectroscopy left it off, so it ends some 0.5 MHz off, not tens of kHz
-        assert abs(found["frequency"]["value"] - truth) < 1e6
+        assert abs(found["frequency"]["value"] - truth) < 50e3
         assert abs(guessed["frequency"]["value"] - truth) > 1.5e6
         assert (
             after["discriminators"]["lda"]["q12"]

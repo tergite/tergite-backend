@@ -26,12 +26,16 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Literal, Mapping, Optional, Tuple
 
 import toml
-from bragi_quantum.api.handlers.hardware import autocomplete_hardware_options
-from bragi_quantum.api.instruments import create_spi_dac, create_spi_rack
+from bragi_quantum.api.instruments import (
+    attach_hardware_agent,
+    create_spi_dac,
+    create_spi_rack,
+)
 from bragi_quantum.api.orchestra import CalibrationOrchestrator
 from bragi_quantum.api.setup_config import SetupConfig
 from bragi_quantum.datalayer.managing.session import SessionOptions
 from bragi_quantum.datalayer.models.coupler import (
+    CZ_DOWNCONVERT_FREQUENCY,
     ExtendedCompositeSquareEdge,
     ParametricCZSubmodule,
 )
@@ -47,10 +51,8 @@ from bragi_quantum.experiments.results import (
     NodeRunReport,
     NodeStatus,
 )
-from qblox_scheduler.analysis.data_handling import OutputDirectoryManager
 from qblox_scheduler.backends.graph_compilation import OperationCompilationConfig
 from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
-from qblox_scheduler.qblox.hardware_agent import HardwareAgent
 from qblox_scheduler.structure.model import Numbers, Parameter
 
 from libs.device_parameters import BackendConfig, DeviceCalibration
@@ -118,9 +120,6 @@ DEVICE_CONFIG_ALIASES = {
     "VNA_frequency": "clock_freqs.readout",
 }
 SESSION_NAME = "recalibration"
-# bragi's CZ nodes play the CZ's clock at this less its cz_freq, as their
-# downconvert_frequency defaults to, the same as tergite-tuner's
-CZ_DOWNCONVERT_FREQUENCY = 4.4e9
 
 _logger = logging.getLogger(__name__)
 
@@ -143,14 +142,6 @@ class BragiCouplerEdge(ExtendedCompositeSquareEdge):
 
     edge_type: Literal["BragiCouplerEdge"] = "BragiCouplerEdge"
     cz: BragiCouplerCZ
-
-    def get_cz_clock_frequency(self) -> float:
-        """Gets the frequency the CZ's flux pulse plays at
-
-        Returns:
-            the frequency, in hertz
-        """
-        return CZ_DOWNCONVERT_FREQUENCY - self.cz.cz_freq
 
     def set_cz(self, cz: CZSettings) -> None:
         """Sets the CZ's pulse, waits, frequency and phase corrections
@@ -274,7 +265,13 @@ class BragiCalibrator(Calibrator):
         )
         execution_mode = "dummy" if hardware.cluster_config.is_dummy else "measurement"
         with contextlib.ExitStack() as stack:
-            agent = stack.enter_context(open_hardware_agent(hardware))
+            agent = stack.enter_context(
+                attach_hardware_agent(
+                    hardware.quantum_device,
+                    hardware.hardware_config,
+                    hardware.coordinator,
+                )
+            )
             spi_dac_handler = stack.enter_context(open_spi_dac(hardware, setup))
             chip = stack.enter_context(open_simulated_chip(hardware))
             orchestrator = stack.enter_context(
@@ -382,9 +379,7 @@ def get_coupler_names(backend_config: BackendConfig) -> List[str]:
 
 def set_readout_starts(device: QuantumDevice, backend_config: BackendConfig) -> None:
     """Sets each transmon's optimal two-state readout to the calibration's readout, which
-    is what bragi's two-state readout optimisation found the last time, and its
-    three-state readout's amplitude, where it has none, to the same, for bragi's
-    three-state optimisations to start from
+    is what bragi's two-state readout optimisation found the last time
 
     Args:
         device: the quantum device, of bragi's transmons
@@ -407,8 +402,6 @@ def set_readout_starts(device: QuantumDevice, backend_config: BackendConfig) -> 
         ):
             if value is not None:
                 setattr(submodule, parameter, value.value)
-        if math.isnan(transmon.measure_3state_opt.pulse_amp):
-            transmon.measure_3state_opt.pulse_amp = readout.pulse_amp
 
 
 def read_spi_config(spi_config: Path) -> Optional[SpiConfig]:
@@ -509,51 +502,6 @@ def read_toml(file: Path) -> Dict[str, Any]:
         its content; none if it does not exist
     """
     return toml.load(file) if Path(file).exists() else {}
-
-
-@contextlib.contextmanager
-def open_hardware_agent(hardware: CalibrationHardware) -> Iterator[HardwareAgent]:
-    """Opens a hardware agent on the executor's own coordinator, cluster and quantum
-    device, which it creates none of; the device's coordinator and hardware config are
-    set back as they were when the context exits
-
-    Args:
-        hardware: the executor's instruments
-
-    Yields:
-        the agent, which compiles for the device with the hardware options of the
-        clusters' related clocks filled in
-    """
-    device = hardware.quantum_device
-    previous_coordinator = device.instr_instrument_coordinator
-    previous_hardware_config = device.hardware_config
-    previous_datadir = OutputDirectoryManager.DATADIR
-    # the agent takes the device's coordinator rather than create its own
-    device.instr_instrument_coordinator = hardware.coordinator
-    agent: Optional[HardwareAgent] = None
-    try:
-        agent = HardwareAgent(
-            hardware_configuration=autocomplete_hardware_options(
-                hardware.hardware_config.model_copy(deep=True)
-            ),
-            quantum_device_configuration=device,
-            output_dir=hardware.data_dir,
-        )
-        # qblox-scheduler's agent has no way to take connected clusters but this: with
-        # its clusters set, connecting them only checks the config against them
-        agent._clusters = {
-            hardware.cluster_name: hardware.coordinator.get_component(
-                f"ic_{hardware.cluster_name}"
-            )
-        }
-        agent.connect_clusters()
-        yield agent
-    finally:
-        if agent is not None:
-            agent.measurement_control.close()
-        device.instr_instrument_coordinator = previous_coordinator
-        device.hardware_config = previous_hardware_config
-        OutputDirectoryManager.DATADIR = previous_datadir
 
 
 @contextlib.contextmanager
