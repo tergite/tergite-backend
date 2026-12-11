@@ -42,6 +42,23 @@ tests:
       - .cache/uv
       - .venv
 
+# A device that recalibrates with bragi-quantum, which it installs without tergite-tuner: its
+# recalibration on bragi's simulated chip, through the backend's own, and the config mapping
+bragi-tests:
+  stage: tests
+  <<: *setup_venv
+  variables:
+    UV_CACHE_DIR: "$CI_PROJECT_DIR/.cache/uv"
+  script:
+    - uv sync --dev --extra bragi
+    - source .venv/bin/activate
+    - pytest tests/api/test_bragi_recalibration.py tests/services/test_bragi_calibrator.py tests/services/test_device_elements.py
+  cache:
+    key: "uv-cache-bragi-$CI_COMMIT_REF_SLUG"
+    paths:
+      - .cache/uv
+      - .venv
+
 # On a v* tag, as .github/workflows/release.yml does on GitHub: the deb for amd64 and the macOS
 # installer of bcc, each built on its platform, as the Python they ship and some wheels are the
 # platform's, uploaded to this project's package registry and linked from the release.
