@@ -21,6 +21,11 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
   config's `config_type` is now `"QbloxHardwareCompilationConfig"`; quantify-scheduler's import path of it still loads,
   with a deprecation warning
 
+### Fixed
+
+- Fixed the simulated chip turning a clock's phase shift the other way from the clusters, so that a Ramsey that
+  emulates its detuning with shifts ended twice as far off; tergite-tuner's CZ phase corrections now miss on it
+
 ## [2026.12.0-rc.1] - 2026-12-04
 
 ### Changed

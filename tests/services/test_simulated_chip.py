@@ -158,13 +158,30 @@ def test_a_pulses_phase_advance_undoes_its_clocks_detuning(device, chip):
     assert _get_excited(device, chip, schedule) == pytest.approx(1.0, abs=0.03)
 
 
-def test_a_clocks_phase_shift_turns_later_pulses_against_their_phase(device, chip):
-    """As a virtual Z of quantify's gates does: Rz(90) then Rxy(90, 90) rotates about x"""
+def test_a_clocks_phase_shift_turns_later_pulses_as_their_own_phase_does(device, chip):
+    """As qblox-scheduler plays a pulse's phase: a shift of 90 then Rxy(90, -90) is X90"""
     schedule = _get_schedule()
     schedule.add(SetClockFrequency(clock="q12.01", frequency=_QUBIT.frequency))
     schedule.add(X90("q12"))
     schedule.add(ShiftClockPhase(phase_shift=90, clock="q12.01"))
-    schedule.add(Rxy(90, 90, "q12"))
+    schedule.add(Rxy(90, -90, "q12"))
+    schedule.add(Measure("q12"))
+
+    assert _get_excited(device, chip, schedule) == pytest.approx(1.0, abs=0.03)
+
+
+def test_a_clocks_phase_shift_undoes_its_detuning(device, chip):
+    """As the clusters' oscillators add a shift to the phase their frequency advances"""
+    delay = 248e-9
+    turns = 0.25
+    detuning = turns / (delay + device.get_element("q12").rxy.duration)
+    schedule = _get_schedule()
+    schedule.add(
+        SetClockFrequency(clock="q12.01", frequency=_QUBIT.frequency + detuning)
+    )
+    schedule.add(X90("q12"))
+    schedule.add(ShiftClockPhase(phase_shift=-360 * turns, clock="q12.01"))
+    schedule.add(X90("q12"), rel_time=delay)
     schedule.add(Measure("q12"))
 
     assert _get_excited(device, chip, schedule) == pytest.approx(1.0, abs=0.03)
