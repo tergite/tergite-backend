@@ -2544,8 +2544,8 @@ dependencies = [
     { name = "sqlmodel" },
     { name = "starlette" },
     { name = "tabulate" },
-    { name = "tergite-sim" },
     { name = "tergite-tuner" },
+    { name = "tergite-twin" },
     { name = "threadpoolctl" },
     { name = "toml" },
     { name = "uvicorn" },
@@ -2589,8 +2589,8 @@ requires-dist = [
     { name = "sqlmodel", specifier = "~=0.0.24" },
     { name = "starlette", specifier = "~=0.48.0" },
     { name = "tabulate", specifier = ">=0.9.0" },
-    { name = "tergite-sim", editable = "../tergite-sim" },
     { name = "tergite-tuner", specifier = ">=2026.10.0,<2026.11.0" },
+    { name = "tergite-twin", editable = "../tergite-twin" },
     { name = "threadpoolctl", specifier = ">=3.1" },
     { name = "toml", specifier = ">=0.10.2" },
     { name = "uvicorn", specifier = "~=0.46.0" },
@@ -2613,9 +2613,36 @@ dev = [
 ]
 
 [[package]]
-name = "tergite-sim"
+name = "tergite-tuner"
+version = "2026.10.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "cf-xarray" },
+    { name = "matplotlib" },
+    { name = "netcdf4" },
+    { name = "networkx" },
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "qblox-instruments" },
+    { name = "qcodes" },
+    { name = "quantify-scheduler" },
+    { name = "rich" },
+    { name = "scikit-learn" },
+    { name = "scipy" },
+    { name = "tomlkit" },
+    { name = "xarray" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/d5/1f/84f421f6fb4afd54148dff532ddd933fff353cc788ff7468de12cc10bc09/tergite_tuner-2026.10.0.tar.gz", hash = "sha256:430df54971a0b9e7f864aa452247b3636a94030b3f2429751aaf93d85801b7df", size = 248213, upload-time = "2026-12-02T17:28:44.891Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/27/67/c5c75fd0a86280d5419b6db03f57fd5b3d2cf9d4130ecfc7a30c981cd216/tergite_tuner-2026.10.0-py3-none-any.whl", hash = "sha256:7b68b77e80cae5fd3d715b538a1f3a5412fe31b9e402059f13f6b538190b1eb0", size = 223465, upload-time = "2026-12-02T17:28:44.026Z" },
+]
+
+[[package]]
+name = "tergite-twin"
 version = "2026.12.0"
-source = { editable = "../tergite-sim" }
+source = { editable = "../tergite-twin" }
 dependencies = [
     { name = "numpy" },
     { name = "pydantic" },
@@ -2644,33 +2671,6 @@ test = [
     { name = "pytest-cov", specifier = ">=7.0.0" },
     { name = "pytest-xdist", specifier = ">=3.6" },
     { name = "quantify-scheduler", specifier = "~=0.22.2" },
-]
-
-[[package]]
-name = "tergite-tuner"
-version = "2026.10.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "cf-xarray" },
-    { name = "matplotlib" },
-    { name = "netcdf4" },
-    { name = "networkx" },
-    { name = "numpy" },
-    { name = "pandas" },
-    { name = "pydantic" },
-    { name = "pydantic-settings" },
-    { name = "qblox-instruments" },
-    { name = "qcodes" },
-    { name = "quantify-scheduler" },
-    { name = "rich" },
-    { name = "scikit-learn" },
-    { name = "scipy" },
-    { name = "tomlkit" },
-    { name = "xarray" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/d5/1f/84f421f6fb4afd54148dff532ddd933fff353cc788ff7468de12cc10bc09/tergite_tuner-2026.10.0.tar.gz", hash = "sha256:430df54971a0b9e7f864aa452247b3636a94030b3f2429751aaf93d85801b7df", size = 248213, upload-time = "2026-12-02T17:28:44.891Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/27/67/c5c75fd0a86280d5419b6db03f57fd5b3d2cf9d4130ecfc7a30c981cd216/tergite_tuner-2026.10.0-py3-none-any.whl", hash = "sha256:7b68b77e80cae5fd3d715b538a1f3a5412fe31b9e402059f13f6b538190b1eb0", size = 223465, upload-time = "2026-12-02T17:28:44.026Z" },
 ]
 
 [[package]]

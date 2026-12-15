@@ -101,13 +101,13 @@ device that sets none.
 #### Simulated Devices
 
 A `[simulator.chip]` section in its `backend_config.toml` puts a simulated chip behind the
-device's dummy cluster: its jobs compile for the cluster, as on hardware, and tergite-sim's
+device's dummy cluster: its jobs compile for the cluster, as on hardware, and tergite-twin's
 twin of the cluster plays the compiled programs on the chip's true parameters, which its
 calibration does not see, so the calibration may be off as a real chip's is. Its quantify
 metadata lists dummy instruments only, and one cluster; the hardware config's connectivity
 wires each qubit's `:mw`, `:res` and each coupler's `:fl` port to the chip, and the qubits'
 frequencies must lie within reach of their LOs. The `readout_iq` of the QuTiP simulators it
-replaced, and a resonator's `amplitude` and `phase` of the simulator before tergite-sim, are
+replaced, and a resonator's `amplitude` and `phase` of the simulator before tergite-twin, are
 refused.
 
 - Each drive line's output plays on a transmon of three levels with the chip's frequency,

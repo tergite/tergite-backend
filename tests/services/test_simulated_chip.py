@@ -9,7 +9,7 @@
 # Any modifications or derivative works of this code must retain this
 # copyright notice, and modified files need to carry a notice indicating
 # that they have been altered from the originals.
-"""Tests of the simulated chip behind tergite-sim's twin of the cluster, which plays the
+"""Tests of the simulated chip behind tergite-twin's digital twin of the cluster, which plays the
 programs schedules compile to"""
 
 import itertools
@@ -38,9 +38,9 @@ from quantify_scheduler.operations.pulse_library import (
 )
 from quantify_scheduler.resources import ClockResource
 from quantify_scheduler.waveforms import soft_square
-from tergite_sim.chip.cell import Cell, get_parked_energies
-from tergite_sim.chip.resonator import get_transmission
-from tergite_sim.instruments import TwinCluster
+from tergite_twin.chip.cell import Cell, get_parked_energies
+from tergite_twin.chip.resonator import get_transmission
+from tergite_twin.instruments import TwinCluster
 
 from libs.device_parameters.dtos import ChipConfig
 from libs.quantum_executor.quantify.simulated_chip.twin import (

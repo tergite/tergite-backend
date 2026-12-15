@@ -136,7 +136,7 @@ calibration may be off, as on a real chip. How to configure one is in
 [configuration.md](configuration.md#simulated-devices).
 
 **How it plugs in.** The executor makes the device's dummy cluster a
-tergite-sim `TwinCluster`: qblox-instruments'
+tergite-twin `TwinCluster`: qblox-instruments'
 own `Cluster`, whose modules keep what the driver uploads and play it on the chip
 (`quantify/simulated_chip/twin.py` builds the chip and its wiring from the backend config and
 the hardware config's connectivity). Quantify's own `ClusterComponent` drives it, so
@@ -144,7 +144,7 @@ everything from the compiler to the Q1 programs, waveforms, NCO and LO settings 
 acquisition bins runs as it would on real clusters. A simulated device takes exactly one
 cluster, and every instrument of its quantify metadata must be a dummy.
 
-**What it models**, as tergite-sim's `DESIGN.md` details:
+**What it models**, as tergite-twin's `DESIGN.md` details:
 
 | Part | Model |
 | --- | --- |

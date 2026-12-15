@@ -13,7 +13,7 @@
 
 from typing import Any
 
-from tergite_sim.lab import Lab
+from tergite_twin.lab import Lab
 
 from libs.quantum_executor.quantify.simulated_chip.twin import get_lab
 

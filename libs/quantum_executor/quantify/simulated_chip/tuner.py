@@ -10,7 +10,7 @@
 # copyright notice, and modified files need to carry a notice indicating
 # that they have been altered from the originals.
 """tergite-tuner on a simulated chip: it calibrates the chip as it would real hardware,
-in its real cluster mode, on tergite-sim's twin of the cluster with the chip behind it
+in its real cluster mode, on tergite-twin's digital twin of the cluster with the chip behind it
 
 tergite-tuner's dummy cluster mode replaces each node's acquisitions with the node's own
 fakes, so the tuner runs in its real mode, on the twin, which plays each schedule's
@@ -21,8 +21,8 @@ from contextlib import contextmanager
 from typing import Dict, Iterator
 from unittest import mock
 
-from tergite_sim.lab import Lab
 from tergite_tuner.backend import spi
+from tergite_twin.lab import Lab
 
 
 @contextmanager

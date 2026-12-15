@@ -9,16 +9,16 @@
 # Any modifications or derivative works of this code must retain this
 # copyright notice, and modified files need to carry a notice indicating
 # that they have been altered from the originals.
-"""A simulated device's chip behind tergite-sim's twin of its cluster: the chip of its backend
+"""A simulated device's chip behind tergite-twin's digital twin of its cluster: the chip of its backend
 config's simulator section, wired as its hardware config connects the cluster to it"""
 
 import re
 from typing import Dict, Iterator, Optional, Tuple
 
 from quantify_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfig
-from tergite_sim import chip as twin
-from tergite_sim.lab import Lab
-from tergite_sim.wiring import Feedline, FluxLine, Port, Wiring
+from tergite_twin import chip as twin
+from tergite_twin.lab import Lab
+from tergite_twin.wiring import Feedline, FluxLine, Port, Wiring
 
 from libs.device_parameters.dtos import ChipConfig
 
@@ -44,7 +44,7 @@ def get_lab(
         seed: seeds the shots' levels and noise; fresh if none
 
     Returns:
-        the lab, on which tergite-sim's twin of the cluster plays what it is sent
+        the lab, on which tergite-twin's digital twin of the cluster plays what it is sent
     """
     return Lab(
         get_twin_chip(chip),
@@ -55,13 +55,13 @@ def get_lab(
 
 
 def get_twin_chip(chip: ChipConfig) -> twin.ChipConfig:
-    """Gets the chip as tergite-sim takes it
+    """Gets the chip as tergite-twin takes it
 
     Args:
         chip: the chip's true parameters, as the backend config gives them
 
     Returns:
-        the same chip, its qubits tergite-sim's transmons
+        the same chip, its qubits tergite-twin's transmons
     """
     return twin.ChipConfig(
         transmons={
@@ -120,10 +120,10 @@ def get_wiring(
 
 
 def _get_twin_coupler(name: str, coupler: dict) -> twin.Coupler:
-    """Gets a coupler as tergite-sim takes it, its qubits in the order of its name"""
+    """Gets a coupler as tergite-twin takes it, its qubits in the order of its name"""
     couplings = coupler.pop("couplings")
     transmons = tuple(name.split("_"))
-    # the chip's flux is per amplitude of the pulse the cluster plays; tergite-sim's, per
+    # the chip's flux is per amplitude of the pulse the cluster plays; tergite-twin's, per
     # amplitude at the chip, which the CZ mixer halves
     coupler["flux_per_amplitude"] *= 2
     return twin.Coupler(

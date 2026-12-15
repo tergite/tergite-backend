@@ -36,9 +36,9 @@ from quantify_scheduler.backends.qblox_backend import QbloxHardwareCompilationCo
 from quantify_scheduler.device_under_test.quantum_device import QuantumDevice
 from quantify_scheduler.instrument_coordinator import InstrumentCoordinator
 from quantify_scheduler.instrument_coordinator.components.qblox import ClusterComponent
-from tergite_sim.instruments import TwinCluster
-from tergite_sim.lab import Lab
 from tergite_tuner.utils.types.enums import MeasurementMode, SPIMode
+from tergite_twin.instruments import TwinCluster
+from tergite_twin.lab import Lab
 from threadpoolctl import threadpool_limits
 
 from libs.device_parameters.dtos import BackendConfig
@@ -369,7 +369,7 @@ def _create_clusters(
     metadata: QuantifyMetadata, lab: Optional[Lab]
 ) -> List[qblox_instruments.Cluster]:
     """Creates the clusters the metadata lists, which connects to the real ones, or, with
-    a simulated chip's lab, tergite-sim's twins of them, which play on it"""
+    a simulated chip's lab, tergite-twin's twins of them, which play on it"""
     return [
         (
             _create_cluster(name, conf)
@@ -422,7 +422,7 @@ def _get_lab(
     hardware_config: QbloxHardwareCompilationConfig,
 ) -> Optional[Lab]:
     """Gets the lab of the simulated chip of the backend config's simulator section, behind
-    tergite-sim's twin of the metadata's one dummy cluster; none for a device on clusters
+    tergite-twin's digital twin of the metadata's one dummy cluster; none for a device on clusters
 
     Raises:
         ValueError: a simulated chip plays behind dummy instruments, but {name} is not one

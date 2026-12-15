@@ -96,7 +96,7 @@ parameters = [ ]
 # the chip as it is, a transmon of the test chip, behind the dummy clusters of dummy-quantify-config.json, within reach of
 # their LOs; the calibration does not see it. See docs/configuration.md
 [simulator.chip]
-# 0.002 against a resonator's off-resonance transmission of 0.3, before tergite-sim
+# 0.002 against a resonator's off-resonance transmission of 0.3, before tergite-twin
 readout_noise = 0.0067
 
 [simulator.chip.qubits.q12]

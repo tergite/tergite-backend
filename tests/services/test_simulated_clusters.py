@@ -140,7 +140,7 @@ def _get_calibration_kwargs(data_dir: Path) -> dict:
 def test_a_chips_recalibration_runs_the_tuner_in_its_real_mode_on_the_chip(
     executor, mocker
 ):
-    from tergite_sim.instruments import TwinCluster
+    from tergite_twin.instruments import TwinCluster
 
     def recalibrate(**options):
         assert options["cluster_mode"] == MeasurementMode.real

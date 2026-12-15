@@ -68,7 +68,7 @@ dependencies = [
     "qblox-instruments~=0.14.2",
     "tergite-tuner>=2026.10.0,<2026.11.0",
     # the simulated devices' chip and cluster
-    "tergite-sim",
+    "tergite-twin",
     "numpy>=2.0",
     # Fixing networkx to the last usable one; can be changed when code is updated
     "networkx~=3.4.2",
@@ -80,7 +80,7 @@ dependencies = [
 
 [tool.uv.sources]
 # until it is published; a checkout beside this one
-tergite-sim = { path = "../tergite-sim", editable = true }
+tergite-twin = { path = "../tergite-twin", editable = true }
 
 [dependency-groups]
 dev = [

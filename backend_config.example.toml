@@ -95,7 +95,7 @@ coupling_map = [ [ 0, 1], [1, 0] ]
 qasm_def = "gate x q { U(pi, 0, pi) q; }"
 parameters = [ ]
 
-# Makes this a simulated device, a chip of these true parameters behind tergite-sim's twin of its
+# Makes this a simulated device, a chip of these true parameters behind tergite-twin's digital twin of its
 # dummy cluster, which the calibration does not see; tests/fixtures/backend_config.simq2.toml
 # has a whole one.
 # See docs/configuration.md.

@@ -873,7 +873,7 @@ class ChipResonator(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def check_retired_transmission(cls, data: Any) -> Any:
-        """Refuses the transmission off resonance the chip before tergite-sim's scaled a
+        """Refuses the transmission off resonance the chip before tergite-twin's scaled a
         resonator's readout by, which a feedline that every resonator on it shares has none of
 
         Args:
@@ -884,11 +884,11 @@ class ChipResonator(BaseModel):
 
         Raises:
             ValueError: a resonator takes no amplitude or phase since its chip is
-                tergite-sim's; see docs/configuration.md
+                tergite-twin's; see docs/configuration.md
         """
         if isinstance(data, dict) and {"amplitude", "phase"} & set(data):
             raise ValueError(
-                "a resonator takes no amplitude or phase since its chip is tergite-sim's; "
+                "a resonator takes no amplitude or phase since its chip is tergite-twin's; "
                 "see docs/configuration.md"
             )
         return data
