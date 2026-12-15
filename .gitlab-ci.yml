@@ -42,7 +42,7 @@ tests:
       - .cache/uv
       - .venv
 
-# the recalibration through every node of tergite-tuner, which takes about an hour
+# the recalibration on tergite-tuner's own sweeps, in full, which takes about an hour
 full-recalibration:
   stage: tests
   <<: *setup_venv

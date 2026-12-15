@@ -23,7 +23,6 @@ from tergite_tuner import NodeEnum
 from libs.device_parameters import BackendConfig
 from libs.quantum_executor.base.circuits import QasmCircuit
 from libs.quantum_executor.base.quantum_job.dtos import NativeQobjConfig
-from libs.quantum_executor.quantify.utils import calibration
 from tests.utils.chips import get_chip_config
 from tests.utils.circuits import get_qasm
 from tests.utils.env import (
@@ -35,46 +34,41 @@ from tests.utils.fixtures import get_fixture_path
 
 _SHOTS = 1000
 _ELEMENTS = ("q12", "q13")
-# the recalibration through those of the nodes takes some eleven minutes alone
+# the recalibration on fewer points takes some thirteen minutes alone
 _TIMEOUT = 1800
-# the whole recalibration takes about an hour
+# on the tuner's own points it takes about an hour
 _FULL_TIMEOUT = 7200
 
-# the nodes that set what gate-level jobs need, of those the backend runs, in its order;
-# left out are randomized benchmarking and the CZ's, whose fidelities the backend keeps
-# none of, n_rabi and motzoi, so X keeps Rabi's amplitude and no DRAG, which the shares
-# tolerate, and the 12 transition's Ramsey and motzoi, which only refine the three-state
-# readout of the CZ nodes
-_QUBIT_NODES = {
-    node: calibration._RunMode.ALL_QUBITS
-    for node in (
-        NodeEnum.RESONATOR_SPECTROSCOPY,
-        NodeEnum.QUBIT_01_SPECTROSCOPY,
-        NodeEnum.RABI_OSCILLATIONS,
-        NodeEnum.RAMSEY_CORRECTION,
-        NodeEnum.RESONATOR_SPECTROSCOPY_1,
-        NodeEnum.RO_FREQUENCY_TWO_STATE_OPTIMIZATION,
-        NodeEnum.RO_AMPLITUDE_TWO_STATE_OPTIMIZATION,
-        # the CZ nodes read three states
-        NodeEnum.QUBIT_12_SPECTROSCOPY,
-        NodeEnum.RABI_OSCILLATIONS_12,
-        NodeEnum.RO_FREQUENCY_THREE_STATE_OPTIMIZATION,
-        NodeEnum.RO_AMPLITUDE_THREE_STATE_OPTIMIZATION,
-    )
+# fewer points than the tuner's over about the same ranges, in the sweeps that take the
+# longest: enough for each node's analysis to find its value, though the benchmarking's
+# fidelities, of which the backend keeps none, are rough ones
+_QUBIT_SAMPLESPACE = {
+    NodeEnum.MOTZOI_PARAMETER: {
+        "mw_motzois": np.linspace(-0.4, 0.1, 11),
+        "X_repetitions": [1, 7],
+    },
+    NodeEnum.N_RABI_OSCILLATIONS: {
+        "mw_amplitudes_sweep": np.linspace(-0.045, 0.045, 11),
+        "X_repetitions": [1, 7],
+    },
+    NodeEnum.RAMSEY_CORRECTION_12: {
+        "artificial_detunings": np.array([-2.1, -0.7, 0.7, 2.1]) * 1e6
+    },
+    NodeEnum.MOTZOI_12_PARAMETER: {
+        "mw_motzois": np.linspace(-0.2, 0.4, 11),
+        "X_repetitions": [1, 5],
+    },
+    NodeEnum.RANDOMIZED_BENCHMARKING: {
+        "number_of_cliffords": [0, 4, 8, 16, 32],
+        "seeds": [0],
+    },
 }
-_COUPLER_NODES = (
-    NodeEnum.CZ_CHEVRON,
-    NodeEnum.CZ_CALIBRATION,
-    NodeEnum.CZ_LOCAL_PHASES,
-)
-# seven CZ frequencies in place of the tuner's thirty, over the same 6 MHz around the
-# device config's guess
-_SAMPLESPACE = {
-    "cz_chevron": {
-        "cz_pulse_frequencies": {
-            "q12_q13": list(489.6e6 + np.linspace(-3.0e6, 3.0e6, 7)),
-        }
-    }
+_COUPLER_SAMPLESPACE = {
+    # around the device config's guess
+    NodeEnum.CZ_CHEVRON: {
+        "cz_pulse_frequencies": 489.6e6 + np.linspace(-3.0e6, 3.0e6, 7)
+    },
+    NodeEnum.CZ_RB: {"number_of_cliffords": [0, 1, 2, 4, 8], "seeds": [0]},
 }
 
 
@@ -91,23 +85,33 @@ _EXPECTED_SHARES = {
 def test_the_tuner_calibrates_the_chip_from_rough_guesses_for_gate_level_jobs(
     tmp_path, mocker, monkeypatch
 ):
-    """Through the nodes that set what gate-level jobs need, the CZ chevron over fewer
-    frequencies"""
-    mocker.patch.dict(
-        calibration._INITIAL_QUBITS_NODE_RUN_MAP, _QUBIT_NODES, clear=True
-    )
-    mocker.patch.object(calibration, "_FIXED_DURATION_COUPLER_NODES", _COUPLER_NODES)
-    monkeypatch.setenv("USER_SAMPLESPACE", json.dumps(_SAMPLESPACE))
+    """Through every node the backend runs, the longest over fewer points"""
+    monkeypatch.setenv("USER_SAMPLESPACE", json.dumps(_get_samplespace()))
 
     _check_recalibration(tmp_path, mocker)
 
 
 @pytest.mark.full_recalibration
 @pytest.mark.timeout(_FULL_TIMEOUT)
-def test_the_tuner_calibrates_the_chip_through_every_node_for_gate_level_jobs(
+def test_the_tuner_calibrates_the_chip_on_its_own_points_for_gate_level_jobs(
     tmp_path, mocker
 ):
     _check_recalibration(tmp_path, mocker)
+
+
+def _get_samplespace() -> Dict[str, Dict[str, Dict[str, list]]]:
+    """Gets the tuner's `USER_SAMPLESPACE`: by node and swept setting, each element's values"""
+    return {
+        node.value: {
+            setting: {element: list(values) for element in elements}
+            for setting, values in settings.items()
+        }
+        for samplespace, elements in (
+            (_QUBIT_SAMPLESPACE, _ELEMENTS),
+            (_COUPLER_SAMPLESPACE, ("q12_q13",)),
+        )
+        for node, settings in samplespace.items()
+    }
 
 
 def _check_recalibration(tmp_path, mocker) -> None:
