@@ -4,6 +4,7 @@
       "Body_submit_job_jobs_post": {
         "properties": {
           "upload_file": {
+            "contentMediaType": "application/octet-stream",
             "format": "binary",
             "title": "Upload File",
             "type": "string"
@@ -2411,6 +2412,13 @@
       },
       "ValidationError": {
         "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
           "loc": {
             "items": {
               "anyOf": [
