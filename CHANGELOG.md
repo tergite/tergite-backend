@@ -7,6 +7,11 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed every recalibration after a device's first failing: the tuner's results it starts from were kept with a null for
+  each value the tuner had not set, which replaced its device config's, such as the readout's durations
+
 ## [2026.12.0-rc.1] - 2026-12-04
 
 ### Changed
