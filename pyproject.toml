@@ -53,7 +53,7 @@ dependencies = [
     "tabulate>=0.9.0",
     "cryptography~=50.0.0",
     "filelock~=4.3.0",
-    "pydantic~=2.11.3",
+    "pydantic~=2.14.4",
     "websockets~=16.0",
     "uvicorn~=0.46.0",
     "starlette~=1.6",
@@ -85,15 +85,15 @@ dev = [
     "ruff==0.15.1",
     "time-machine~=3.5.1",
     "pytest-lazy-fixtures>=1.1.2",
-    "pre-commit~=4.2.0",
-    "pytest-mock~=3.14.1",
-    "pytest-timeout~=2.3.1",
+    "pre-commit~=4.7.0",
+    "pytest-mock~=3.17.0",
+    "pytest-timeout~=2.4.0",
     "pytest-xdist~=3.8.0",
     # deps of deps
     # -----------
     # Adding these here to constrain their versions to
     # avoid resolution-too-deep errors
-    "click~=8.1.8",
+    "click~=8.5.1",
     "setuptools~=84.1.0"
 ]
 
