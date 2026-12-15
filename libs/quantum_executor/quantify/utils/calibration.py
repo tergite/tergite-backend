@@ -20,7 +20,13 @@ import toml
 from qblox_instruments import Cluster
 from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
 from qblox_scheduler.instrument_coordinator import InstrumentCoordinator
-from tergite_tuner import NodeEnum, SessionContext, read_result, run_node
+from tergite_tuner import (
+    CalibrationResults,
+    NodeEnum,
+    SessionContext,
+    read_result,
+    run_node,
+)
 from tergite_tuner.config.session import SessionOptions
 
 from libs.device_parameters import BackendConfig, DeviceCalibration
@@ -88,7 +94,11 @@ def recalibrate(
         the new device calibration
     """
     if results_file.exists():
-        session_options["calibration"] = str(results_file)
+        # as results, whose unset values the tuner leaves out, where from the file it would
+        # take nulls, which those of earlier releases hold, over its device config's values
+        session_options["calibration"] = CalibrationResults.model_validate_json(
+            results_file.read_text()
+        )
     hardware = {
         "cluster": cluster,
         "coordinator": coordinator,
@@ -97,7 +107,7 @@ def recalibrate(
     session = _recalibrate_all_qubits(hardware, **session_options)
     session = _recalibrate_all_couplers(session, hardware)
     results = read_result(session, session_only=False)
-    results_file.write_text(results.model_dump_json())
+    results_file.write_text(results.model_dump_json(by_alias=True, exclude_none=True))
     coupler_index_map = {
         f"{q1}_{q2}": int(k.lstrip("u"))
         for k, (q1, q2) in backend_config.device_config.coupling_dict.items()
