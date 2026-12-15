@@ -26,6 +26,7 @@ from libs.quantum_executor.base.circuits import QasmCircuit
 from libs.quantum_executor.base.qasm import to_native_circuit
 from libs.quantum_executor.base.quantum_job.dtos import NativeQobjConfig
 from libs.quantum_executor.quantify.scheduling import get_compilation_config
+from tests.utils.chips import close_device
 from tests.utils.circuits import get_gate_level_seed, get_qasm
 from tests.utils.env import (
     TEST_BACKEND_SETTINGS_FILE,
@@ -57,7 +58,7 @@ def quantum_device() -> Generator[Any, Any, None]:
     )
     apply_calibration(device, backend_config)
     yield device
-    device.close()
+    close_device(device)
 
 
 @pytest.fixture
@@ -79,7 +80,7 @@ def calibrated_device(calibrated_backend_config) -> Generator[Any, Any, None]:
     device = QuantumDevice("test_pulse_level_circuits")
     apply_calibration(device, calibrated_backend_config)
     yield device
-    device.close()
+    close_device(device)
 
 
 def test_each_shot_starts_after_the_qubits_relax(quantum_device):
@@ -278,7 +279,7 @@ def test_a_czs_phase_corrections_go_to_its_qubits_by_role(tmp_path, roles, expec
         "target": math.degrees(coupler["target_rz_lambda"]),
     }
     got = (edge.cz.parent_phase_correction(), edge.cz.child_phase_correction())
-    device.close()
+    close_device(device)
     assert got == pytest.approx(tuple(corrections[role] for role in expected))
 
 
@@ -303,7 +304,7 @@ def test_a_couplers_cz_plays_at_its_calibrated_frequency(tmp_path):
 
     cz_config = edge.generate_edge_config()["q12_q13"]["CZ"]
     frame_frequency = get_frame_frequencies(device)["q12_q13_coupler"]
-    device.close()
+    close_device(device)
     assert cz_config.factory_kwargs["square_freq"] == pytest.approx(frequency)
     assert frame_frequency == pytest.approx(frequency)
 

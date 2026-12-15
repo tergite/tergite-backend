@@ -30,6 +30,7 @@ from libs.quantum_executor.quantify.simulated_chip.timeline import (
     Timeline,
     get_timeline,
 )
+from tests.utils.chips import close_device
 from tests.utils.env import TEST_BACKEND_SETTINGS_FILE, TEST_QUANTIFY_CONFIG_FILE
 from tests.utils.fixtures import get_fixture_path
 from tests.utils.schedules import (
@@ -69,7 +70,7 @@ def timelines() -> Generator[Dict[str, Timeline], Any, None]:
         name: _get_timeline(device, backend_config, circuit)
         for name, circuit in _CIRCUITS.items()
     }
-    device.close()
+    close_device(device)
 
 
 @pytest.mark.parametrize("name", sorted(_CIRCUITS))

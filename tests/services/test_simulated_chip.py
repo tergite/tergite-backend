@@ -51,7 +51,7 @@ from libs.quantum_executor.quantify.simulated_chip.twin import (
 from libs.quantum_executor.quantify.utils.config import (
     QuantifyMetadata,
 )
-from tests.utils.chips import get_chip_config, get_clusters_device
+from tests.utils.chips import close_device, get_chip_config, get_clusters_device
 from tests.utils.env import TEST_QUANTIFY_CONFIG_FILE, TEST_QUANTIFY_METADATA_FILE
 
 _CHIP = get_chip_config()
@@ -83,7 +83,7 @@ def device(tmp_path_factory):
     device = get_clusters_device("test_simulated_chip", tmp_path_factory.mktemp("chip"))
     device.hardware_config(_HARDWARE_CONFIG)
     yield device
-    device.close()
+    close_device(device)
 
 
 @pytest.fixture

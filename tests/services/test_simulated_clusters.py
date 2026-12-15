@@ -25,6 +25,7 @@ from tergite_tuner.utils.types.enums import MeasurementMode
 from libs.quantum_executor.base.circuits import QasmCircuit
 from libs.quantum_executor.base.quantum_job.dtos import NativeQobjConfig
 from tests.utils.chips import (
+    close_device,
     get_chip_backend_config,
     get_clusters_device,
 )
@@ -98,7 +99,7 @@ def test_the_clusters_return_the_chips_acquisitions_as_quantify_shapes_them(
     compiled = SerialCompiler("test").compile(
         schedule, config=device.generate_compilation_config()
     )
-    device.close()
+    close_device(device)
 
     coordinator = executor._coordinator
     coordinator.prepare(compiled)

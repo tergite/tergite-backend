@@ -68,3 +68,17 @@ def get_clusters_device(name: str, directory: Path):
     apply_calibration(device, get_chip_backend_config(directory))
     device.hardware_config(load_quantify_config(TEST_QUANTIFY_CONFIG_FILE))
     return device
+
+
+def close_device(device) -> None:
+    """Closes a quantum device and its elements and edges, which QCoDeS would otherwise keep
+    by their names for the next device's calibration to start from
+
+    Args:
+        device: the quantum device
+    """
+    from qcodes.instrument import Instrument
+
+    for name in [*device.elements(), *device.edges()]:
+        Instrument.find_instrument(name).close()
+    device.close()
