@@ -7,6 +7,11 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+### Changed
+
+- Updated the dependencies with known vulnerabilities, among them cryptography 50, PyJWT 2.15, Starlette 1 and Pillow 13;
+  the OpenAPI spec's `ValidationError` now also lists the `input` and `ctx` that FastAPI describes
+
 ### Fixed
 
 - Fixed every recalibration after a device's first failing: the tuner's results it starts from were kept with a null for
