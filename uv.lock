@@ -2590,7 +2590,7 @@ requires-dist = [
     { name = "starlette", specifier = "~=0.48.0" },
     { name = "tabulate", specifier = ">=0.9.0" },
     { name = "tergite-tuner", specifier = ">=2026.10.0,<2026.11.0" },
-    { name = "tergite-twin", editable = "../tergite-twin" },
+    { name = "tergite-twin", specifier = "~=2026.12.0" },
     { name = "threadpoolctl", specifier = ">=3.1" },
     { name = "toml", specifier = ">=0.10.2" },
     { name = "uvicorn", specifier = "~=0.46.0" },
@@ -2642,7 +2642,7 @@ wheels = [
 [[package]]
 name = "tergite-twin"
 version = "2026.12.0"
-source = { editable = "../tergite-twin" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "pydantic" },
@@ -2650,27 +2650,9 @@ dependencies = [
     { name = "qcodes" },
     { name = "scipy" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "numpy", specifier = ">=2.0" },
-    { name = "pydantic", specifier = ">=2.11.3,<3" },
-    { name = "qblox-instruments", specifier = "~=0.14.2" },
-    { name = "qcodes", specifier = ">=0.49,<0.57" },
-    { name = "scipy", specifier = ">=1.14.1" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pylint", specifier = "==4.1.3" },
-    { name = "ruff", specifier = "==0.15.1" },
-    { name = "vulture", specifier = "==2.16" },
-]
-test = [
-    { name = "pytest", specifier = ">=8.3.3" },
-    { name = "pytest-cov", specifier = ">=7.0.0" },
-    { name = "pytest-xdist", specifier = ">=3.6" },
-    { name = "quantify-scheduler", specifier = "~=0.22.2" },
+sdist = { url = "https://files.pythonhosted.org/packages/72/95/d3a45d34876b7c6e75b0a00c4f6447f2bdeabd79791c0d059927dbf66296/tergite_twin-2026.12.0.tar.gz", hash = "sha256:acfeda35666428ef9c704a07fc2a6691e49ed6256144544dd4f061f87ebb083b", size = 43850, upload-time = "2026-12-15T21:53:21.909Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/7a/f3/087ce38a99d3f22ae2f986568ca7f8d665a9a1110c37b383c202ef280d02/tergite_twin-2026.12.0-py3-none-any.whl", hash = "sha256:fec2bc725e0d0124ffe81cdd899ee05a53e83cf08cd7231d08883d36eaa12467", size = 52387, upload-time = "2026-12-15T21:53:20.788Z" },
 ]
 
 [[package]]
