@@ -53,8 +53,7 @@ full-recalibration:
     - uv sync --dev
     - source .venv/bin/activate
     - pytest tests -m full_recalibration --full-recalibration
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule"
+  when: manual
 
 # On a v* tag, as .github/workflows/release.yml does on GitHub: the deb for amd64 and the macOS
 # installer of bcc, each built on its platform, as the Python they ship and some wheels are the

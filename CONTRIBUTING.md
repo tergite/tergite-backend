@@ -93,7 +93,8 @@ pytest tests -m real_time
   bookings, so they run alone, after the rest.
 - The two-qubit simulated device's recalibration test runs every node the backend does, the
   longest over fewer points. Its test on the tuner's own points takes about an hour, so it is
-  skipped unless `--full-recalibration` is passed; scheduled pipelines run it:
+  skipped unless `--full-recalibration` is passed. In CI, start the `full-recalibration` job
+  by hand, such as after upgrading tergite-tuner or tergite-twin:
 
   ```shell
   pytest tests -m full_recalibration --full-recalibration
