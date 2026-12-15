@@ -2,8 +2,8 @@
 # guesses, by the backend's recalibration
 [calibration_config]
 [[calibration_config.qubit]]
-frequency = 4511547687.884613
-pi_pulse_amplitude = 0.3530153897250206
+frequency = 4511548361.397687
+pi_pulse_amplitude = 0.3531511121332292
 pi_pulse_duration = 2.8e-8
 pi_pulse_motzoi = -0.10512820512820514
 pulse_type = "Gaussian"
@@ -12,10 +12,10 @@ id = 12.0
 name = "q12"
 
 [[calibration_config.qubit]]
-frequency = 5200247160.6827345
-pi_pulse_amplitude = 0.36043346221354916
+frequency = 5200247767.70104
+pi_pulse_amplitude = 0.3605425347453565
 pi_pulse_duration = 2.8e-8
-pi_pulse_motzoi = -0.11794871794871797
+pi_pulse_motzoi = -0.10512820512820514
 pulse_type = "Gaussian"
 pulse_sigma = 0.0
 id = 13.0
@@ -24,8 +24,8 @@ name = "q13"
 [[calibration_config.readout_resonator]]
 acq_delay = 2.2e-7
 acq_integration_time = 2.5e-6
-frequency = 7259766666.666667
-pulse_amplitude = 0.056272727272727266
+frequency = 7259722222.222222
+pulse_amplitude = 0.04936363636363636
 pulse_delay = 0.0
 pulse_duration = 2.5e-6
 pulse_type = "Square"
@@ -44,12 +44,12 @@ id = 13.0
 name = "q13"
 
 [[calibration_config.coupler]]
-frequency = 3910600000.0
+frequency = 3910557894.736842
 cz_pulse_amplitude = 0.5
 cz_pulse_dc_bias = 0.0
 cz_pulse_duration_constant = 3e-7
-control_rz_lambda = 2.45230316832328
-target_rz_lambda = 0.5669318155736304
+control_rz_lambda = -1.8984209120155586
+target_rz_lambda = 0.6020853355173454
 pulse_type = "wacqt_cz"
 id = 0.0
 full_name = "q12_q13"
@@ -87,11 +87,11 @@ pulse_type = ""
 [calibration_config.units.discriminators]
 
 [calibration_config.discriminators.lda.q12]
-coef_0 = -4132.783813043082
-coef_1 = 5646.721125603648
-intercept = 15.259239114247652
+coef_0 = -552.2085983515742
+coef_1 = 1229.7213210250823
+intercept = 15.211649369760634
 
 [calibration_config.discriminators.lda.q13]
-coef_0 = 9376.137544299527
-coef_1 = 3762.4921754689026
-intercept = -12.660195485836567
+coef_0 = 62.68684750795859
+coef_1 = 1345.3497211520107
+intercept = -3.0651130259760286

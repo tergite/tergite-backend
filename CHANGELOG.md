@@ -7,6 +7,12 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+### Changed
+
+- Changed simulated devices to play on tergite-sim's twin of their dummy cluster, which runs the Q1 programs, waveforms
+  and NCO and LO settings the driver uploads, where before a stand-in component read the compiled schedule and skipped
+  the drivers and the hardware config's wiring; a resonator's `amplitude` and `phase` are now refused
+
 ## [2026.12.0-rc.1] - 2026-12-04
 
 ### Changed

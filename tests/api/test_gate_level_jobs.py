@@ -597,7 +597,8 @@ _SIMULATED_JOBS = [
                 num_clbits=2,
             )
         ],
-        [{"0x0": 0.25, "0x3": 0.25}],
+        # a product state would read 01 and 10 as often as 00 and 11
+        [{"0x0": 0.35, "0x3": 0.35}],
         id="bell",
     ),
 ]
@@ -688,23 +689,6 @@ def test_simulator_iq_memory_has_a_point_per_measured_clbit(
 
     assert got.status == JobStatus.SUCCESSFUL
     assert np.shape(got.result.memory[0]) == expected_shape
-
-
-@pytest.mark.parametrize("client, worker", [_SIM_2Q_CLIENT_AND_WORKER])
-def test_simulator_refuses_a_gate_on_a_measured_qubit(
-    client, worker, jobs_folder, mocker, fake_clock
-):
-    circuit = get_circuit("mid", "c[0] = measure $0;\nx $0;", num_clbits=1)
-    job = get_circuit_job([circuit], shots=_SHOTS)
-
-    with client as client:
-        got = _run_job(client, worker, job, mocker=mocker, jobs_folder=jobs_folder)
-
-    assert got.status == JobStatus.FAILED
-    assert got.failure_reason == (
-        "the simulated chip reads a transmon once between its resets, after what else "
-        "plays on it"
-    )
 
 
 @pytest.mark.parametrize("client, worker", _QUANTIFY_CLIENT_AND_WORKER)

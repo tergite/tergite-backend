@@ -12,7 +12,7 @@ clusters, real or dummy. A simulated device is a simulated chip behind dummy clu
 ## What an executor does
 
 A `QuantumExecutor` (`libs/quantum_executor/base/executor.py`) holds the state a device's jobs
-run with: the instruments' coordinator, or the simulated chip. It implements:
+run with: the instruments' coordinator, on real clusters or the simulated chip's twin of one. It implements:
 
 | Method | Does |
 | --- | --- |
@@ -131,35 +131,36 @@ and hardware config that the compiler refuses or that would put an NCO beyond ±
 ## The simulated chip
 
 A backend config's `[simulator.chip]` section puts a simulated chip behind the device's dummy
-clusters (`quantify/simulated_chip/`). The chip has true parameters that the device's
-calibration does not see, so the calibration may be off, as on a real chip. How to configure
-one is in [configuration.md](configuration.md#simulated-devices).
+clusters. The chip has true parameters that the device's calibration does not see, so the
+calibration may be off, as on a real chip. How to configure one is in
+[configuration.md](configuration.md#simulated-devices).
 
-**How it plugs in.** The executor gives each dummy cluster a `SimulatingClusterComponent` in
-place of quantify's `ClusterComponent`. When the coordinator prepares a schedule, the
-component plays it on the chip (`engine.py`) and loads the cluster's acquisition bins with
-the result. The coordinator's `start` and `retrieve_acquisition` then return it through
-quantify's own code path.
+**How it plugs in.** The executor makes the device's dummy cluster a
+tergite-sim `TwinCluster`: qblox-instruments'
+own `Cluster`, whose modules keep what the driver uploads and play it on the chip
+(`quantify/simulated_chip/twin.py` builds the chip and its wiring from the backend config and
+the hardware config's connectivity). Quantify's own `ClusterComponent` drives it, so
+everything from the compiler to the Q1 programs, waveforms, NCO and LO settings and the
+acquisition bins runs as it would on real clusters. A simulated device takes exactly one
+cluster, and every instrument of its quantify metadata must be a dummy.
 
-**What it models.**
+**What it models**, as tergite-sim's `DESIGN.md` details:
 
-| Part | Model | Code |
-| --- | --- | --- |
-| Transmon | three levels, with T1 and T2; each pulse plays at its clock's frequency, detuned from the true one | `transmon.py` |
-| Readout | a hanger resonator's response to the readout pulse, per level; averaged or drawn shot by shot, with noise | `readout.py` |
-| Coupler | a flux-tunable transmon between two qubits; a flux pulse at the right frequency swaps \|11> and \|02>, giving the CZ's phase | `coupler.py` |
-| Coupled qubits | evolve as one register, with static ZZ while idle (switchable) | `register.py` |
-| SPI rack | if listed in the quantify metadata, its DC currents park each coupler and shift its transmons | |
+| Part | Model |
+| --- | --- |
+| Transmon | three levels, with T1 and T2, driven by what its drive line's sequencer outputs |
+| Readout | each resonator's response to the readout tone on its feedline, at its transmon's level, with noise; drawn shot by shot |
+| Coupler | a flux-tunable transmon between two qubits, a mode of its qubits' cell while its flux line plays; a flux pulse at their \|11>-\|02> difference swaps them, giving the CZ's phase |
+| Parked coupler | shifts its qubits with its DC current, and adds its static ZZ between driven qubits |
+| SPI rack | if listed in the quantify metadata, the currents tergite-tuner sets on it reach the couplers |
 
-A reset takes a transmon to |0>. A loop's body plays once, with each iteration read out from
-it. A measurement does not collapse the state, so a gate on a qubit after its measurement,
-before a reset, is refused.
+A transmon keeps its state from shot to shot: a reset is a wait, so too short a one leaves it
+excited, and a measurement dephases it without collapsing it.
 
 **Recalibration.** A simulated device recalibrates with tergite-tuner like a device on real
-clusters, using the tuner's real-cluster mode (its dummy mode would fake each node's
-acquisitions). While the tuner runs, `simulated_chip/tuner.py` swaps the `Cluster` and
-`ClusterComponent` that the tuner imports for the dummy cluster and the simulating component.
-A test fails if the tuner stops connecting through them.
+clusters, in the tuner's real-cluster mode (its dummy mode would fake each node's
+acquisitions), on the twin. While the tuner runs, `simulated_chip/tuner.py` passes the
+currents it sets on its SPI rack's DACs to the chip.
 
 ## Adding an executor
 

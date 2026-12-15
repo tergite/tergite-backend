@@ -2132,25 +2132,6 @@ wheels = [
 ]
 
 [[package]]
-name = "qutip"
-version = "5.3.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numpy" },
-    { name = "packaging" },
-    { name = "scipy" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/d5/9e/7a864718df6aec8d37ce43279f4f9edc6edc1235b1114ae25c128c6c9f82/qutip-5.3.1.tar.gz", hash = "sha256:056206b40cbe97c3c7e4f85eff11873406669cd72b2db039fa1a3812767395e9", size = 6931453, upload-time = "2026-08-04T04:35:22.044Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/d5/68/2fe03b6525a135e53b4a637aea8ab555fc3e78fc3854371f652f45c870c9/qutip-5.3.1-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:de0a97c26817c1937606d30dcae2246acb3eae45bce826e29d3fc7cccb50acb1", size = 10253227, upload-time = "2026-08-04T04:34:48.339Z" },
-    { url = "https://files.pythonhosted.org/packages/65/47/fed03ed6fb5242dde9bdc6081633598c39c2be9c3b9e0bc7c37e35914cc5/qutip-5.3.1-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:8e6070cc3ca6f1d006fbecb4a357eecc7e1420016579719925d0cdf93abb37b8", size = 10168933, upload-time = "2026-08-04T04:34:51.274Z" },
-    { url = "https://files.pythonhosted.org/packages/a3/61/9cb2a2125e034e7bd10e1e15d805ac051767a10933bfb0274285fdc57b98/qutip-5.3.1-cp313-cp313-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:45ed41d771fb2aa250fca920af8604affde55563cbe1921280f585bd86ba3a17", size = 28214089, upload-time = "2026-08-04T04:34:55.028Z" },
-    { url = "https://files.pythonhosted.org/packages/81/85/94a0f48707f1101a971aa410a34ae68f6ef233d2254d96eb9a482f95fb4c/qutip-5.3.1-cp313-cp313-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:a95248e9d06f2d6d7ca9ccdcb77c184066a4e4284eb97408f0354a705043c8cd", size = 28530702, upload-time = "2026-08-04T04:34:58.492Z" },
-    { url = "https://files.pythonhosted.org/packages/d5/5b/60d6dce22e7565d9b9c2f3350a1d5c04d0ab927a404b0da153098ef0d822/qutip-5.3.1-cp313-cp313-win_amd64.whl", hash = "sha256:5b3f95ceb0b7c4c0003c82f3022b674e1881bd40e8b0728305efc59605c05ac5", size = 9844378, upload-time = "2026-08-04T04:35:01.191Z" },
-    { url = "https://files.pythonhosted.org/packages/aa/0f/af06dd5f6301ab02c62557a3890a599427f25ff0f1871c3a70bd86c7349f/qutip-5.3.1-cp313-cp313-win_arm64.whl", hash = "sha256:34abc3daf2dd7c73514e39cbece84076e9a27fe8abfc3f051004b263c4289cdd", size = 9419078, upload-time = "2026-08-04T04:35:03.626Z" },
-]
-
-[[package]]
 name = "referencing"
 version = "0.37.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2560,10 +2541,10 @@ dependencies = [
     { name = "qblox-instruments" },
     { name = "quantify-core" },
     { name = "quantify-scheduler" },
-    { name = "qutip" },
     { name = "sqlmodel" },
     { name = "starlette" },
     { name = "tabulate" },
+    { name = "tergite-sim" },
     { name = "tergite-tuner" },
     { name = "threadpoolctl" },
     { name = "toml" },
@@ -2605,10 +2586,10 @@ requires-dist = [
     { name = "qblox-instruments", specifier = "~=0.14.2" },
     { name = "quantify-core", specifier = ">=0.8.1" },
     { name = "quantify-scheduler", specifier = "~=0.22.2" },
-    { name = "qutip", specifier = ">=5.3,<6" },
     { name = "sqlmodel", specifier = "~=0.0.24" },
     { name = "starlette", specifier = "~=0.48.0" },
     { name = "tabulate", specifier = ">=0.9.0" },
+    { name = "tergite-sim", editable = "../tergite-sim" },
     { name = "tergite-tuner", specifier = ">=2026.10.0,<2026.11.0" },
     { name = "threadpoolctl", specifier = ">=3.1" },
     { name = "toml", specifier = ">=0.10.2" },
@@ -2629,6 +2610,40 @@ dev = [
     { name = "ruff", specifier = "==0.15.1" },
     { name = "setuptools", specifier = "~=80.9.0" },
     { name = "time-machine", specifier = "~=3.5.1" },
+]
+
+[[package]]
+name = "tergite-sim"
+version = "2026.12.0"
+source = { editable = "../tergite-sim" }
+dependencies = [
+    { name = "numpy" },
+    { name = "pydantic" },
+    { name = "qblox-instruments" },
+    { name = "qcodes" },
+    { name = "scipy" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=2.0" },
+    { name = "pydantic", specifier = ">=2.11.3,<3" },
+    { name = "qblox-instruments", specifier = "~=0.14.2" },
+    { name = "qcodes", specifier = ">=0.49,<0.57" },
+    { name = "scipy", specifier = ">=1.14.1" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pylint", specifier = "==4.1.3" },
+    { name = "ruff", specifier = "==0.15.1" },
+    { name = "vulture", specifier = "==2.16" },
+]
+test = [
+    { name = "pytest", specifier = ">=8.3.3" },
+    { name = "pytest-cov", specifier = ">=7.0.0" },
+    { name = "pytest-xdist", specifier = ">=3.6" },
+    { name = "quantify-scheduler", specifier = "~=0.22.2" },
 ]
 
 [[package]]

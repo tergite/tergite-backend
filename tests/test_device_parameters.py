@@ -209,6 +209,10 @@ def test_a_simulator_section_takes_a_chip():
             },
             r"couples qubits \['q15'\] the chip lacks",
         ),
+        (
+            {"resonators": {"q12": {"amplitude": 0.5}}},
+            "a resonator takes no amplitude or phase",
+        ),
     ],
 )
 def test_an_impossible_chip_is_refused(change, error):

@@ -101,42 +101,46 @@ device that sets none.
 #### Simulated Devices
 
 A `[simulator.chip]` section in its `backend_config.toml` puts a simulated chip behind the
-device's dummy clusters: its jobs compile for the clusters, as on hardware, and each schedule
-plays on the chip's true parameters, which its calibration does not see, so the calibration
-may be off as a real chip's is. Its quantify metadata lists dummy instruments only, and the
-qubits' frequencies must lie within reach of their LOs in the quantify hardware config. The
-`readout_iq` and `readout_noise` of the QuTiP simulators it replaced are refused.
+device's dummy cluster: its jobs compile for the cluster, as on hardware, and tergite-sim's
+twin of the cluster plays the compiled programs on the chip's true parameters, which its
+calibration does not see, so the calibration may be off as a real chip's is. Its quantify
+metadata lists dummy instruments only, and one cluster; the hardware config's connectivity
+wires each qubit's `:mw`, `:res` and each coupler's `:fl` port to the chip, and the qubits'
+frequencies must lie within reach of their LOs. The `readout_iq` of the QuTiP simulators it
+replaced, and a resonator's `amplitude` and `phase` of the simulator before tergite-sim, are
+refused.
 
-- Each pulse plays at its clock's frequency, detuned from the chip's true frequency, on a
-  transmon of three levels with the chip's anharmonicity, Rabi frequency, T1 and T2; a reset
-  takes it to |0>.
-- A measurement integrates its hanger resonator's response to the readout pulse: a dip at
-  `frequency` with the transmon in |0>, moved by `dispersive_shift` in |1> and twice that in
-  |2>, and towards `bare_frequency` as the readout amplitude nears `critical_amplitude`. An
-  averaged acquisition reads the populations' mean response, a single-shot one a level drawn
-  for each shot; each with `readout_noise` about it, for an integration of a microsecond.
+- Each drive line's output plays on a transmon of three levels with the chip's frequency,
+  anharmonicity, Rabi frequency, T1 and T2. A transmon keeps its state from shot to shot, so
+  a reset is a wait it relaxes in.
+- A measurement integrates the readout tone after its feedline: a hanger resonator per
+  transmon on it, each a dip at `frequency` with its transmon in |0>, moved by
+  `dispersive_shift` in |1> and twice that in |2>, and towards `bare_frequency` as the readout
+  amplitude nears `critical_amplitude`. Each shot reads a level drawn from the transmon's
+  populations, with `readout_noise` about it.
 - A coupler is a flux-tunable transmon of `max_frequency` and `anharmonicity`, coupled to
-  each of its qubits, sitting at `flux_offset` flux quanta. Its flux pulse, on its `:fl`
-  port, reaches it modulated at 4.4 GHz less its clock's frequency, `flux_per_amplitude`
-  flux quanta at amplitude 1, which drives the parametric CZ: a modulation at the difference
-  of |11> and |02> (or |20>) swaps them, and a full swap adds a phase of pi to |11>. Park it
+  each of its qubits, sitting at `flux_offset` flux quanta; `asymmetry`, of its SQUID's
+  junctions, and `t1` and `t2`, together, are optional. Its flux pulse, on its `:fl` port,
+  reaches it through a mixer at 4.4 GHz, which halves it: `flux_per_amplitude` flux quanta at
+  amplitude 1 before the mixer. It drives the parametric CZ: a modulation at the difference of
+  |11> and |02> (or |20>) swaps them, and a full swap adds a phase of about pi to |11>. Park it
   off its sweet spot, where the flux moves its frequency at the modulation's own frequency.
-- Two coupled transmons pick up their parked coupler's static ZZ while idle, unless
+- Two driven transmons pick up their parked coupler's static ZZ, unless
   `should_simulate_static_zz = false`.
 - If the quantify metadata lists an SPI rack, a dummy, the DC currents tergite-tuner sets on
   it move each coupler `flux_per_current` flux quanta an ampere, and its transmons'
   frequencies with it; without one, each coupler sits at its `flux_offset`, as at a current
   set and watched by hand.
-- A measurement does not collapse the state, so a transmon is read once between its resets,
-  after anything else plays on it.
+- A measurement dephases the transmon without collapsing it.
 - It recalibrates with tergite-tuner as a chip on clusters does, from its tuner configs:
   the device config's VNA frequencies are the rough guesses the tuner sweeps around, so the
   chip's true frequencies must lie within its sweeps of them.
 
 ```toml
 [simulator.chip]
-# the standard deviation of a shot's I, and of its Q, integrated over a microsecond
-readout_noise = 0.002
+# the standard deviation of a shot's I, and of its Q, averaged over a microsecond, in
+# full-scale units of the readout module's input
+readout_noise = 0.0067
 # whether coupled transmons pick up their static ZZ while idle
 should_simulate_static_zz = true
 
@@ -154,8 +158,6 @@ bare_frequency = 7.2581e9   # Hz, its dip at a readout too strong for the transm
 critical_amplitude = 0.4    # the readout amplitude that moves the dip half way there
 internal_quality = 60000
 coupling_quality = 20000
-amplitude = 0.3             # its transmission off resonance, at a readout of amplitude 1
-phase = 0.4                 # rad
 
 [simulator.chip.couplers.q12_q13]
 max_frequency = 7.5e9       # Hz, at zero flux
@@ -163,6 +165,7 @@ anharmonicity = -0.15e9     # Hz
 flux_offset = 0.25          # flux quanta it sits at, without a DC current
 flux_per_current = 100.0    # flux quanta of an ampere of DC current
 flux_per_amplitude = 0.1    # flux quanta of a flux pulse of amplitude 1
+asymmetry = 0.0             # optional; of its junctions, its Josephson energy left at half a quantum
 
 [simulator.chip.couplers.q12_q13.couplings]
 q12 = 0.1e9                 # Hz

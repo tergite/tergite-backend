@@ -32,8 +32,8 @@ from tests.utils.fixtures import get_fixture_path
 
 _SHOTS = 1000
 _ELEMENTS = ("q12", "q13")
-# the whole recalibration takes some three minutes
-_TIMEOUT = 900
+# the whole recalibration takes about an hour
+_TIMEOUT = 7200
 
 
 # what gate-level jobs read on the calibration the tuner finds, q12's bit first

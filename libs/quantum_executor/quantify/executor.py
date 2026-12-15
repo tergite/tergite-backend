@@ -22,6 +22,7 @@ This module implements the quantify executor.
 import logging
 import os
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -31,9 +32,12 @@ from qcodes import Instrument
 from quantify_core.data.handling import set_datadir
 from quantify_scheduler import Schedule
 from quantify_scheduler.backends.graph_compilation import SerialCompiler
+from quantify_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfig
 from quantify_scheduler.device_under_test.quantum_device import QuantumDevice
 from quantify_scheduler.instrument_coordinator import InstrumentCoordinator
 from quantify_scheduler.instrument_coordinator.components.qblox import ClusterComponent
+from tergite_sim.instruments import TwinCluster
+from tergite_sim.lab import Lab
 from tergite_tuner.utils.types.enums import MeasurementMode, SPIMode
 from threadpoolctl import threadpool_limits
 
@@ -46,11 +50,8 @@ from libs.quantum_executor.quantify.defcals import add_pulse_calibration
 from libs.quantum_executor.quantify.device import apply_calibration
 from libs.quantum_executor.quantify.experiments import get_circuit_experiments
 from libs.quantum_executor.quantify.scheduling import get_compilation_config
-from libs.quantum_executor.quantify.simulated_chip.component import (
-    SimulatingClusterComponent,
-)
-from libs.quantum_executor.quantify.simulated_chip.engine import SimulatedChip
 from libs.quantum_executor.quantify.simulated_chip.tuner import connect_tuner_to_chip
+from libs.quantum_executor.quantify.simulated_chip.twin import get_lab
 from libs.quantum_executor.quantify.utils.config import (
     InstrumentConfig,
     QuantifyMetadata,
@@ -119,14 +120,16 @@ class QuantifyExecutor(QuantumExecutor):
         set_datadir(data_dir)
         super().__init__(data_dir=data_dir, backend_config=backend_config)
         self._experiment_delay = self.quantify_metadata.experiment_delay
-        self._chip = _get_simulated_chip(backend_config, self.quantify_metadata)
+        self._lab = _get_lab(
+            backend_config, self.quantify_metadata, self.quantify_config
+        )
 
         self.coordinator_name = f"{self.device_name}_executor"
         # keyed by the metadata the clusters come from, and whether a simulated chip is
         # behind them, so an executor of other hardware with the same device name never
         # reuses them
         self._instruments_key = str(Path(os.fsdecode(quantify_metadata_file)).resolve())
-        if self._chip is not None:
+        if self._lab is not None:
             self._instruments_key += ":simulated-chip"
         self._coordinator = self._get_coordinator(
             should_reset_clusters=should_reset and is_cluster_reset_allowed
@@ -267,14 +270,10 @@ class QuantifyExecutor(QuantumExecutor):
         )
         coordinator = InstrumentCoordinator(self.coordinator_name)
         try:
-            for cluster in _create_clusters(self.quantify_metadata):
+            for cluster in _create_clusters(self.quantify_metadata, self._lab):
                 if should_reset_clusters:
                     cluster.reset()
-                cluster_component = (
-                    ClusterComponent(cluster)
-                    if self._chip is None
-                    else SimulatingClusterComponent(cluster, self._chip)
-                )
+                cluster_component = ClusterComponent(cluster)
                 component_name = coordinator.add_component(cluster_component)
                 cached_instruments[component_name] = cluster_component
         except Exception:
@@ -290,9 +289,12 @@ class QuantifyExecutor(QuantumExecutor):
     ) -> DeviceCalibration | None:
         """Recalibrates the device through the cluster with tergite-tuner: a simulated
         chip as the tuner would real hardware, its cluster a dummy the chip is behind"""
-        if self._chip is None:
+        if self._lab is None:
             return self._run_tuner(name, conf, is_real=not conf.is_dummy)
-        with connect_tuner_to_chip(self._chip):
+        # without an SPI rack, each coupler sits at its flux offset, as at a current set
+        # and watched by hand
+        is_following = _get_spi_rack(self.quantify_metadata) is not None
+        with connect_tuner_to_chip(self._lab) if is_following else nullcontext():
             return self._run_tuner(name, conf, is_real=True)
 
     def _run_tuner(
@@ -363,10 +365,17 @@ def _save_calibration_seed(calibration: DeviceCalibration, file: Path) -> None:
         toml.dump(seed, seed_file)
 
 
-def _create_clusters(metadata: QuantifyMetadata) -> List[qblox_instruments.Cluster]:
-    """Creates the clusters the metadata lists, which connects to the real ones"""
+def _create_clusters(
+    metadata: QuantifyMetadata, lab: Optional[Lab]
+) -> List[qblox_instruments.Cluster]:
+    """Creates the clusters the metadata lists, which connects to the real ones, or, with
+    a simulated chip's lab, tergite-sim's twins of them, which play on it"""
     return [
-        _create_cluster(name, conf)
+        (
+            _create_cluster(name, conf)
+            if lab is None
+            else TwinCluster(name, lab, _get_dummy_modules(conf))
+        )
         for name, conf in metadata.root.items()
         if conf.instrument_type == "Cluster"
     ]
@@ -407,15 +416,18 @@ def _get_dummy_modules(
     }
 
 
-def _get_simulated_chip(
-    backend_config: BackendConfig, metadata: QuantifyMetadata
-) -> Optional[SimulatedChip]:
-    """Gets the simulated chip of the backend config's simulator section, behind the
-    metadata's dummy instruments, following the DC currents set on its SPI rack if it
-    lists one; none for a device on clusters
+def _get_lab(
+    backend_config: BackendConfig,
+    metadata: QuantifyMetadata,
+    hardware_config: QbloxHardwareCompilationConfig,
+) -> Optional[Lab]:
+    """Gets the lab of the simulated chip of the backend config's simulator section, behind
+    tergite-sim's twin of the metadata's one dummy cluster; none for a device on clusters
 
     Raises:
         ValueError: a simulated chip plays behind dummy instruments, but {name} is not one
+        ValueError: a simulated chip plays behind one cluster, but the quantify metadata
+            lists {n}
     """
     simulator = backend_config.simulator
     if simulator is None:
@@ -425,12 +437,20 @@ def _get_simulated_chip(
             raise ValueError(
                 f"a simulated chip plays behind dummy instruments, but {name} is not one"
             )
+    clusters = [
+        name
+        for name, conf in metadata.root.items()
+        if conf.instrument_type == "Cluster"
+    ]
+    if len(clusters) != 1:
+        raise ValueError(
+            "a simulated chip plays behind one cluster, but the quantify metadata lists "
+            f"{len(clusters)}"
+        )
     # BLAS starts a thread for each core it sees, which, under a CPU quota or beside
     # another simulated device, starve one another on the chip's small matrices
     threadpool_limits(limits=1)
-    return SimulatedChip(
-        simulator.chip, should_follow_currents=_get_spi_rack(metadata) is not None
-    )
+    return get_lab(simulator.chip, hardware_config, clusters[0])
 
 
 def _get_spi_rack(metadata: QuantifyMetadata) -> Optional[InstrumentConfig]:

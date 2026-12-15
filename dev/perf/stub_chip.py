@@ -11,45 +11,25 @@
 # that they have been altered from the originals.
 """The simulated chip with its physics stubbed out, for dev/perf/stub_worker.py"""
 
-from typing import Dict
+from typing import Any
 
-import numpy as np
-from quantify_scheduler.schedules.schedule import ScheduleBase
+from tergite_sim.lab import Lab
 
-from libs.quantum_executor.quantify.simulated_chip.engine import (
-    _READOUT_PORT,
-    AcquiredChannel,
-    SimulatedChip,
-    _get_port_pulses,
-    _Readout,
-)
-from libs.quantum_executor.quantify.simulated_chip.timeline import Clocks, get_timeline
-from libs.quantum_executor.quantify.simulated_chip.transmon import LEVELS
+from libs.quantum_executor.quantify.simulated_chip.twin import get_lab
 
 
-class StubChip(SimulatedChip):
-    """Reads out as the simulated chip does, but every acquisition of the ground state,
-    evolving nothing"""
+def get_ground_lab(*args: Any, **kwargs: Any) -> Lab:
+    """Gets the simulated device's lab with its drive and flux lines cut, so that its
+    clusters run and read out as on the chip, but every transmon stays in its ground
+    state and nothing evolves
 
-    def run(self, compiled: ScheduleBase) -> Dict[int, AcquiredChannel]:
-        """Reads out the compiled schedule's acquisitions of the ground state
+    Args:
+        args: the positional arguments of get_lab
+        kwargs: its keyword arguments
 
-        Args:
-            compiled: the schedule, compiled for the clusters
-
-        Returns:
-            what each acquisition channel's bins hold, by channel
-        """
-        timeline = get_timeline(compiled)
-        clocks = Clocks(timeline)
-        ground = np.eye(LEVELS)[0]
-        readouts = {
-            acquisition: _Readout((acquisition,), ground)
-            for acquisition in timeline.acquisitions
-        }
-        pulses = _get_port_pulses(timeline, _READOUT_PORT)
-        responses = {
-            acquisition: self._get_responses(acquisition, pulses, clocks)
-            for acquisition in timeline.acquisitions
-        }
-        return self._read_out(timeline, readouts, responses)
+    Returns:
+        the lab
+    """
+    lab = get_lab(*args, **kwargs)
+    wiring = lab.wiring.model_copy(update={"drives": {}, "fluxes": {}})
+    return Lab(lab.chip, wiring)

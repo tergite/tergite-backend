@@ -10,29 +10,28 @@
 # copyright notice, and modified files need to carry a notice indicating
 # that they have been altered from the originals.
 """tergite-tuner on a simulated chip: it calibrates the chip as it would real hardware,
-in its real cluster mode, on the executor's dummy cluster with the chip behind it
+in its real cluster mode, on tergite-sim's twin of the cluster with the chip behind it
 
 tergite-tuner's dummy cluster mode replaces each node's acquisitions with the node's own
-fakes, so the tuner runs in its real mode, on the coordinator whose component plays each
-schedule on the chip; this sets the currents of its SPI rack on the chip too.
+fakes, so the tuner runs in its real mode, on the twin, which plays each schedule's
+programs on the chip; this sets the currents of its SPI rack on the chip too.
 """
 
 from contextlib import contextmanager
 from typing import Dict, Iterator
 from unittest import mock
 
+from tergite_sim.lab import Lab
 from tergite_tuner.backend import spi
-
-from .engine import SimulatedChip
 
 
 @contextmanager
-def connect_tuner_to_chip(chip: SimulatedChip) -> Iterator[None]:
+def connect_tuner_to_chip(lab: Lab) -> Iterator[None]:
     """While in the context, the currents tergite-tuner sets on its SPI rack's DACs are
     the chip's
 
     Args:
-        chip: the chip behind the cluster the tuner runs on
+        lab: the lab of the chip behind the cluster the tuner runs on
 
     Yields:
         nothing; the tuner's currents reach the chip until the context exits
@@ -45,7 +44,7 @@ def connect_tuner_to_chip(chip: SimulatedChip) -> Iterator[None]:
     def set_chip_current(dac: spi.SpiDAC, dac_values: Dict[str, float]) -> None:
         """Sets the DACs' currents on the chip too, as the tuner sets them"""
         for coupler, current in dac_values.items():
-            chip.set_current(coupler, current)
+            lab.set_current(coupler, current)
         set_dac_current(dac, dac_values)
 
     with mock.patch.object(spi.SpiDAC, "set_dac_current", set_chip_current):
