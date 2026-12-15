@@ -144,6 +144,7 @@ timeout = 120
 timeout_method = "thread"
 markers = [
   "real_time: its outcome depends on how fast the machine works through the jobs against bookings, so it runs alone, not beside other workers",
+  "full_recalibration: recalibrates through every node of tergite-tuner, which takes about an hour, so it is skipped unless --full-recalibration is passed",
 ]
 filterwarnings = [
   "ignore:This package has reached its end of life\\.:DeprecationWarning:quantify_scheduler\\..*",

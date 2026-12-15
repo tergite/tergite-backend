@@ -30,6 +30,23 @@ pytest_plugins = [
 ]
 
 
+def pytest_addoption(parser):
+    parser.addoption(
+        "--full-recalibration",
+        action="store_true",
+        help="run the tests marked full_recalibration too, which take about an hour",
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    if config.getoption("--full-recalibration"):
+        return
+    skip = pytest.mark.skip(reason="takes about an hour: pass --full-recalibration")
+    for item in items:
+        if "full_recalibration" in item.keywords:
+            item.add_marker(skip)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _run_in_the_test_root():
     """Runs the suite in this worker's own folder, as some libraries write files where

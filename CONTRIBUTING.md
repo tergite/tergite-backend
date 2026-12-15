@@ -91,8 +91,13 @@ pytest tests -m real_time
   every commit.
 - Tests marked `real_time` depend on how fast the machine works through jobs against
   bookings, so they run alone, after the rest.
-- The two-qubit simulated device's recalibration test runs all of tergite-tuner's nodes and
-  takes about three minutes.
+- The two-qubit simulated device's recalibration test runs the tuner's nodes that gate-level
+  jobs need. Its test through every node takes about an hour, so it is skipped unless
+  `--full-recalibration` is passed; scheduled pipelines run it:
+
+  ```shell
+  pytest tests -m full_recalibration --full-recalibration
+  ```
 
 ### Where the tests are
 

@@ -12,15 +12,18 @@
 """The 2-qubit simulator, calibrated by tergite-tuner from rough guesses as the
 backend recalibrates a chip, and its gate-level jobs on what the tuner found"""
 
+import json
 import shutil
 from typing import Dict
 
 import numpy as np
 import pytest
+from tergite_tuner import NodeEnum
 
 from libs.device_parameters import BackendConfig
 from libs.quantum_executor.base.circuits import QasmCircuit
 from libs.quantum_executor.base.quantum_job.dtos import NativeQobjConfig
+from libs.quantum_executor.quantify.utils import calibration
 from tests.utils.chips import get_chip_config
 from tests.utils.circuits import get_qasm
 from tests.utils.env import (
@@ -32,8 +35,47 @@ from tests.utils.fixtures import get_fixture_path
 
 _SHOTS = 1000
 _ELEMENTS = ("q12", "q13")
+# the recalibration through those of the nodes takes some eleven minutes alone
+_TIMEOUT = 1800
 # the whole recalibration takes about an hour
-_TIMEOUT = 7200
+_FULL_TIMEOUT = 7200
+
+# the nodes that set what gate-level jobs need, of those the backend runs, in its order;
+# left out are randomized benchmarking and the CZ's, whose fidelities the backend keeps
+# none of, n_rabi and motzoi, so X keeps Rabi's amplitude and no DRAG, which the shares
+# tolerate, and the 12 transition's Ramsey and motzoi, which only refine the three-state
+# readout of the CZ nodes
+_QUBIT_NODES = {
+    node: calibration._RunMode.ALL_QUBITS
+    for node in (
+        NodeEnum.RESONATOR_SPECTROSCOPY,
+        NodeEnum.QUBIT_01_SPECTROSCOPY,
+        NodeEnum.RABI_OSCILLATIONS,
+        NodeEnum.RAMSEY_CORRECTION,
+        NodeEnum.RESONATOR_SPECTROSCOPY_1,
+        NodeEnum.RO_FREQUENCY_TWO_STATE_OPTIMIZATION,
+        NodeEnum.RO_AMPLITUDE_TWO_STATE_OPTIMIZATION,
+        # the CZ nodes read three states
+        NodeEnum.QUBIT_12_SPECTROSCOPY,
+        NodeEnum.RABI_OSCILLATIONS_12,
+        NodeEnum.RO_FREQUENCY_THREE_STATE_OPTIMIZATION,
+        NodeEnum.RO_AMPLITUDE_THREE_STATE_OPTIMIZATION,
+    )
+}
+_COUPLER_NODES = (
+    NodeEnum.CZ_CHEVRON,
+    NodeEnum.CZ_CALIBRATION,
+    NodeEnum.CZ_LOCAL_PHASES,
+)
+# seven CZ frequencies in place of the tuner's thirty, over the same 6 MHz around the
+# device config's guess
+_SAMPLESPACE = {
+    "cz_chevron": {
+        "cz_pulse_frequencies": {
+            "q12_q13": list(489.6e6 + np.linspace(-3.0e6, 3.0e6, 7)),
+        }
+    }
+}
 
 
 # what gate-level jobs read on the calibration the tuner finds, q12's bit first
@@ -47,9 +89,30 @@ _EXPECTED_SHARES = {
 
 @pytest.mark.timeout(_TIMEOUT)
 def test_the_tuner_calibrates_the_chip_from_rough_guesses_for_gate_level_jobs(
+    tmp_path, mocker, monkeypatch
+):
+    """Through the nodes that set what gate-level jobs need, the CZ chevron over fewer
+    frequencies"""
+    mocker.patch.dict(
+        calibration._INITIAL_QUBITS_NODE_RUN_MAP, _QUBIT_NODES, clear=True
+    )
+    mocker.patch.object(calibration, "_FIXED_DURATION_COUPLER_NODES", _COUPLER_NODES)
+    monkeypatch.setenv("USER_SAMPLESPACE", json.dumps(_SAMPLESPACE))
+
+    _check_recalibration(tmp_path, mocker)
+
+
+@pytest.mark.full_recalibration
+@pytest.mark.timeout(_FULL_TIMEOUT)
+def test_the_tuner_calibrates_the_chip_through_every_node_for_gate_level_jobs(
     tmp_path, mocker
 ):
-    """The tuner's device config guesses each frequency 0.5 to 1.3 MHz off"""
+    _check_recalibration(tmp_path, mocker)
+
+
+def _check_recalibration(tmp_path, mocker) -> None:
+    """Recalibrates the chip from the tuner's device config, which guesses each frequency
+    0.5 to 1.3 MHz off, and checks the frequencies it finds and gate-level jobs on them"""
     from libs.quantum_executor.quantify.executor import QuantifyExecutor
 
     seed_file = tmp_path / "sim_2q.rough.seed.toml"
