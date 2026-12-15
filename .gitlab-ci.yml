@@ -103,7 +103,7 @@ package macos:
 
 release:
   stage: release
-  image: alpine:3.20
+  image: alpine:3.25
   needs:
     - job: package linux
     - job: package macos
