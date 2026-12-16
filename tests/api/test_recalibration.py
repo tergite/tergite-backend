@@ -100,35 +100,41 @@ def test_recalibration_reaches_what_the_device_runs_and_serves(
 def test_a_recalibration_starts_from_the_tuners_results_of_the_last(
     client, worker, quantify_seed_file, mocker
 ):
-    """The tuner keeps nothing between its sessions, and deletes its run's own results"""
+    """The tuner keeps nothing between its sessions, and deletes its run's own results. Those
+    kept by earlier releases hold nulls, which must not replace the device config's values"""
     from tests.utils.tuner import mock_run_node
 
-    calibration_options = []
+    sessions = []
 
     def run_node(*args, **options):
-        # the tuner reads it as it creates the session, which the later nodes reuse
+        session, data = mock_run_node(*args, **options)
+        # the tuner creates the session at its first node, which the later ones reuse
         if options.get("session") is None:
-            calibration_options.append(options.get("calibration"))
-        return mock_run_node(*args, **options)
+            sessions.append(session)
+        return session, data
 
     mocker.patch(
-        "libs.quantum_executor.quantify.utils.calibration.run_node",
+        "libs.quantum_executor.quantify.calibrators.tuner.run_node",
         side_effect=run_node,
     )
     results_file = Path(quantify_seed_file).with_suffix(".tuner.json")
     with client as client:
         worker.run(is_burst=True, max_jobs=1)
-        first_options = list(calibration_options)
-        is_results_file_kept = results_file.exists()
+        results = results_file.read_text()
+        kept = json.loads(results)
+        kept["transmons"]["q12"]["rxy"] |= {"amp180": 0.123, "duration": None}
+        results_file.write_text(json.dumps(kept))
         client.post("/recalibration/init", headers=create_mss_headers(is_admin=True))
-        calibration_options.clear()
 
         worker.run(is_burst=True, max_jobs=1)
 
-    assert first_options == [None]
-    assert is_results_file_kept
-    assert calibration_options == [str(results_file)]
-    assert json.loads(results_file.read_text())["transmons"]
+    first, second = sessions
+    assert "null" not in results
+    assert first.calibration is None
+    assert second.calibration["transmons"]["q12"]["rxy"]["amp180"] == 0.123
+    duration = first.state.read("transmons", "q12", "rxy:duration")
+    assert duration is not None
+    assert second.state.read("transmons", "q12", "rxy:duration") == duration
 
 
 @pytest.mark.parametrize("client, worker", QUANTIFY_CLIENT_AND_WORKER_TUPLES)
@@ -369,6 +375,27 @@ def test_failed_recalibration_schedules_the_next(client, worker):
         assert upcoming.status == "scheduled"
 
 
+@pytest.mark.timeout(30)
+@pytest.mark.parametrize("client, worker", CLIENT_AND_WORKER_TUPLES)
+def test_a_recalibration_that_swallows_errors_still_stops_at_its_time_limit(
+    client, worker
+):
+    """As a calibration's fits catch every Exception, a TimeoutError among them"""
+    with client as client:
+        set_worker_settings(worker, max_recalibration_queue_time=1)
+        set_worker_executor(
+            worker, Mock(recalibrate=Mock(side_effect=_run_swallowing_errors))
+        )
+        started_at = time.monotonic()
+
+        worker.run(is_burst=True, max_jobs=1)
+
+        [failed, _] = get_recalibrations()
+        assert time.monotonic() - started_at < 5
+        assert failed.status == "failed"
+        assert "took longer than 1 seconds" in failed.error
+
+
 @pytest.mark.parametrize("client, worker", CLIENT_AND_WORKER_TUPLES)
 @pytest.mark.parametrize(
     "recalibrations_ttl, expected_kept", [(0, [1, 2]), (3600, [0, 1, 2])]
@@ -479,3 +506,12 @@ def _to_aware(value: datetime) -> datetime:
 
 def _to_info_str(value: datetime) -> str:
     return get_timestamp_str(_to_aware(value), timespec="microseconds")
+
+
+def _run_swallowing_errors(**_) -> None:
+    """Runs until stopped by something other than an Exception"""
+    while True:
+        try:
+            time.sleep(0.05)
+        except Exception:
+            pass

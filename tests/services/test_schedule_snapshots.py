@@ -30,7 +30,6 @@ from libs.quantum_executor.quantify.simulated_chip.timeline import (
     Timeline,
     get_timeline,
 )
-from tests.utils.chips import close_device
 from tests.utils.env import TEST_BACKEND_SETTINGS_FILE, TEST_QUANTIFY_CONFIG_FILE
 from tests.utils.fixtures import get_fixture_path
 from tests.utils.schedules import (
@@ -55,7 +54,7 @@ _GRID_HALF = 2
 @pytest.fixture(scope="module")
 def timelines() -> Generator[Dict[str, Timeline], Any, None]:
     """What the schedule compiled today of each snapshot's circuit plays, by its name"""
-    from quantify_scheduler.device_under_test.quantum_device import QuantumDevice
+    from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
 
     from libs.quantum_executor.quantify.device import apply_calibration
     from libs.quantum_executor.quantify.utils.config import load_quantify_config
@@ -64,13 +63,12 @@ def timelines() -> Generator[Dict[str, Timeline], Any, None]:
         TEST_BACKEND_SETTINGS_FILE, seed_file=_SEED_FILE
     )
     device = QuantumDevice("test_schedule_snapshots")
-    device.hardware_config(load_quantify_config(TEST_QUANTIFY_CONFIG_FILE))
+    device.hardware_config = load_quantify_config(TEST_QUANTIFY_CONFIG_FILE)
     apply_calibration(device, backend_config)
     yield {
         name: _get_timeline(device, backend_config, circuit)
         for name, circuit in _CIRCUITS.items()
     }
-    close_device(device)
 
 
 @pytest.mark.parametrize("name", sorted(_CIRCUITS))
@@ -125,7 +123,7 @@ def _get_timeline(
 ) -> Timeline:
     """Gets what the schedule the device's executor compiles of the snapshot's circuit
     plays"""
-    from quantify_scheduler.backends.graph_compilation import SerialCompiler
+    from qblox_scheduler.backends.graph_compilation import SerialCompiler
 
     from libs.quantum_executor.quantify.experiments import get_circuit_experiments
     from libs.quantum_executor.quantify.scheduling import get_compilation_config

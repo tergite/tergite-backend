@@ -5,7 +5,7 @@ page is for contributors who change how circuits compile or run. What the backen
 circuit that can change a job's *results* is in [how_circuits_run.md](how_circuits_run.md).
 
 `QuantifyExecutor` (`libs/quantum_executor/quantify/`) is the only executor, and
-`BCC_EXECUTOR_TYPE=quantify` the only type. It schedules with quantify-scheduler on Qblox
+`BCC_EXECUTOR_TYPE=quantify` the only type. It schedules with qblox-scheduler on Qblox
 clusters, real or dummy. A simulated device is a simulated chip behind dummy clusters (see
 [below](#the-simulated-chip)).
 
@@ -44,10 +44,10 @@ declares; if not, the circuit has those.
    gate definitions, or by OpenQASM's `stdgates.inc`. Control flow and gate modifiers are
    refused.
 3. **Map qubits.** Circuit qubit `i` is the device's `i`-th qubit, by the number in its id.
-4. **Compile** with the device's calibration, against a quantify `QuantumDevice` with a
+4. **Compile** with the device's calibration, against a qblox-scheduler `QuantumDevice` with a
    transmon per qubit and a `CouplerEdge` per coupler (`quantify/device.py`).
-   `quantify/circuits.py` adds the gates' operations in order. A step of quantify's device
-   compilation (`quantify/scheduling.py`) then times them, as-late-as-possible. See
+   `quantify/circuits.py` adds the gates' operations in order. A step of qblox-scheduler's
+   device compilation (`quantify/scheduling.py`) then times them, as-late-as-possible. See
    [how_circuits_run.md](how_circuits_run.md) for the rules.
 
 A circuit that measures no qubit is refused, since it has no results.
@@ -135,11 +135,11 @@ clusters. The chip has true parameters that the device's calibration does not se
 calibration may be off, as on a real chip. How to configure one is in
 [configuration.md](configuration.md#simulated-devices).
 
-**How it plugs in.** The executor makes the device's dummy cluster a
-tergite-twin `TwinCluster`: qblox-instruments'
-own `Cluster`, whose modules keep what the driver uploads and play it on the chip
+**How it plugs in.** The executor makes the device's dummy cluster a tergite-twin
+`TwinCluster`: qblox-instruments' own `Cluster`, whose modules keep what the driver uploads and
+play it on the chip
 (`quantify/simulated_chip/twin.py` builds the chip and its wiring from the backend config and
-the hardware config's connectivity). Quantify's own `ClusterComponent` drives it, so
+the hardware config's connectivity). qblox-scheduler's own `ClusterComponent` drives it, so
 everything from the compiler to the Q1 programs, waveforms, NCO and LO settings and the
 acquisition bins runs as it would on real clusters. A simulated device takes exactly one
 cluster, and every instrument of its quantify metadata must be a dummy.
@@ -152,15 +152,19 @@ cluster, and every instrument of its quantify metadata must be a dummy.
 | Readout | each resonator's response to the readout tone on its feedline, at its transmon's level, with noise; drawn shot by shot |
 | Coupler | a flux-tunable transmon between two qubits, a mode of its qubits' cell while its flux line plays; a flux pulse at their \|11>-\|02> difference swaps them, giving the CZ's phase |
 | Parked coupler | shifts its qubits with its DC current, and adds its static ZZ between driven qubits |
-| SPI rack | if listed in the quantify metadata, the currents tergite-tuner sets on it reach the couplers |
+| SPI rack | if listed in the quantify metadata, the currents the calibrator sets on it reach the couplers |
 
 A transmon keeps its state from shot to shot: a reset is a wait, so too short a one leaves it
 excited, and a measurement dephases it without collapsing it.
 
 **Recalibration.** A simulated device recalibrates with tergite-tuner like a device on real
 clusters, in the tuner's real-cluster mode (its dummy mode would fake each node's
-acquisitions), on the twin. While the tuner runs, `simulated_chip/tuner.py` passes the
-currents it sets on its SPI rack's DACs to the chip.
+acquisitions), on the twin, or with bragi-quantum in its simulated mode, on the same twin.
+While either runs, the currents it sets on its SPI rack's DACs reach the chip.
+
+**The sign of a phase.** The twin's oscillators run ahead by a phase shifted on them, as Qblox
+documents and bragi-quantum counts on. tergite-tuner's CZ phase corrections count on the
+opposite, so those it finds miss on the twin.
 
 ## Adding an executor
 

@@ -57,28 +57,14 @@ def get_clusters_device(name: str, directory: Path):
         directory: where to write the seed
 
     Returns:
-        the quantum device, which the caller closes
+        the quantum device
     """
-    from quantify_scheduler.device_under_test.quantum_device import QuantumDevice
+    from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
 
     from libs.quantum_executor.quantify.device import apply_calibration
     from libs.quantum_executor.quantify.utils.config import load_quantify_config
 
     device = QuantumDevice(name)
     apply_calibration(device, get_chip_backend_config(directory))
-    device.hardware_config(load_quantify_config(TEST_QUANTIFY_CONFIG_FILE))
+    device.hardware_config = load_quantify_config(TEST_QUANTIFY_CONFIG_FILE)
     return device
-
-
-def close_device(device) -> None:
-    """Closes a quantum device and its elements and edges, which QCoDeS would otherwise keep
-    by their names for the next device's calibration to start from
-
-    Args:
-        device: the quantum device
-    """
-    from qcodes.instrument import Instrument
-
-    for name in [*device.elements(), *device.edges()]:
-        Instrument.find_instrument(name).close()
-    device.close()

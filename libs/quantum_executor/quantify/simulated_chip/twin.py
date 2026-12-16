@@ -13,10 +13,12 @@
 config's simulator section, wired as its hardware config connects the cluster to it"""
 
 import re
-from typing import Dict, Iterator, Optional, Tuple
+from typing import Dict, Iterator, Mapping, Optional, Tuple
 
-from quantify_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfig
+from qblox_instruments import ClusterType
+from qblox_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfig
 from tergite_twin import chip as twin
+from tergite_twin.instruments import TwinCluster
 from tergite_twin.lab import Lab
 from tergite_twin.wiring import Feedline, FluxLine, Port, Wiring
 
@@ -52,6 +54,21 @@ def get_lab(
         seed,
         should_simulate_static_zz=chip.should_simulate_static_zz,
     )
+
+
+def create_twin(name: str, lab: Lab, modules: Mapping[int, ClusterType]) -> TwinCluster:
+    """Creates tergite-twin's digital twin of a cluster, which plays on the lab
+
+    Args:
+        name: the cluster's name
+        lab: the lab of the chip behind it
+        modules: the type of each of its modules, by slot
+
+    Returns:
+        the cluster, its oscillators ahead by a phase shifted on them, as Qblox documents
+        and qblox-scheduler and bragi-quantum count on
+    """
+    return TwinCluster(name, lab, modules, should_phases_advance=True)
 
 
 def get_twin_chip(chip: ChipConfig) -> twin.ChipConfig:

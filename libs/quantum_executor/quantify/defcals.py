@@ -14,18 +14,20 @@
 defcals, which it publishes with its calibration"""
 
 import math
-import uuid
 from typing import Any, Collection, Dict, Iterator, List, Optional, Sequence, Tuple
 
 import numpy as np
-from quantify_scheduler import Schedule
-from quantify_scheduler.backends.graph_compilation import SerialCompiler
-from quantify_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfig
-from quantify_scheduler.device_under_test.quantum_device import QuantumDevice
-from quantify_scheduler.helpers.waveforms import get_waveform
-from quantify_scheduler.operations.gate_library import CZ, Rxy
-from quantify_scheduler.operations.operation import Operation
-from quantify_scheduler.schedules.schedule import ScheduleBase
+from qblox_scheduler.backends.graph_compilation import (
+    SerialCompilationConfig,
+    SerialCompiler,
+)
+from qblox_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfig
+from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
+from qblox_scheduler.helpers.waveforms import get_waveform
+from qblox_scheduler.operations.gate_library import CZ, Rxy
+from qblox_scheduler.operations.operation import Operation
+from qblox_scheduler.schedules import TimeableSchedule
+from qblox_scheduler.schedules.schedule import TimeableScheduleBase
 
 from libs.device_parameters import BackendConfig, DeviceCalibration
 from libs.device_parameters.dtos import GateDefcal, PulseFrame
@@ -45,6 +47,9 @@ PORT_KINDS = {"mw": "drive", "res": "readout", "fl": "coupler"}
 CLOCK_KINDS = {"01": "drive", "ro": "readout", "cz": "coupler"}
 # what a published rz plays: the phase shift of quantify's Rz, as a cal block shifts it
 RZ_BODY = "shift_phase({frame}, theta);"
+# qblox-scheduler's step that wraps a schedule in a loop of its repetitions, each one
+# starting with a reset of every clock's phase and an idle, which no defcal plays
+_REPETITIONS_STEP = "schedule_repetitions_to_loop"
 
 
 def add_pulse_calibration(
@@ -93,21 +98,17 @@ def get_pulse_calibration(
     """
     if backend_config.calibration_config is None:
         return [], []
-    # its own name, as QCoDeS names instruments for the whole process; its transmons and
-    # edges are those the executor's device compiles against
-    device = QuantumDevice(f"defcals_{uuid.uuid4().hex}")
-    try:
-        apply_calibration(device, backend_config)
-        frequencies = get_frame_frequencies(device)
-        qubit_numbers = backend_config.device_config.qubit_numbers
-        dt = backend_config.general_config.dt
-        frames = _get_frames(frequencies, qubit_numbers)
-        mirrored_elements = get_mirrored_elements(device, hardware_config)
-        defcals = list(
-            _get_defcals(device, frequencies, qubit_numbers, dt, mirrored_elements)
-        )
-    finally:
-        device.close()
+    # its transmons and edges are those the executor's device compiles against
+    device = QuantumDevice("defcals")
+    apply_calibration(device, backend_config)
+    frequencies = get_frame_frequencies(device)
+    qubit_numbers = backend_config.device_config.qubit_numbers
+    dt = backend_config.general_config.dt
+    frames = _get_frames(frequencies, qubit_numbers)
+    mirrored_elements = get_mirrored_elements(device, hardware_config)
+    defcals = list(
+        _get_defcals(device, frequencies, qubit_numbers, dt, mirrored_elements)
+    )
     return frames, defcals
 
 
@@ -182,15 +183,26 @@ def _get_gate_body(
         ValueError: {pulse} has no OpenPulse counterpart in a defcal
         ValueError: {frame}'s operations overlap
     """
-    schedule = Schedule("defcal")
+    schedule = TimeableSchedule("defcal")
     schedule.add(operation)
     compiled = SerialCompiler("defcal").compile(
-        schedule, config=device.generate_compilation_config()
+        schedule, config=_get_gate_compilation_config(device)
     )
     timed_pulses = sorted(_get_timed_pulses(compiled, 0.0), key=lambda v: v[0])
     return _to_openpulse(
         timed_pulses, duration=compiled.duration, dt=dt, mirrored_clocks=mirrored_clocks
     )
+
+
+def _get_gate_compilation_config(device: QuantumDevice) -> SerialCompilationConfig:
+    """Gets the device's compilation config, which compiles a gate's schedule as it is,
+    not in a loop of its repetitions"""
+    config = device.generate_compilation_config()
+    steps = config.device_compilation_config.compilation_passes
+    config.device_compilation_config.compilation_passes = [
+        step for step in steps if step.name != _REPETITIONS_STEP
+    ]
+    return config
 
 
 def _get_defcal(
@@ -205,7 +217,7 @@ def _get_defcal(
 
 
 def _get_timed_pulses(
-    schedule: ScheduleBase, offset: float
+    schedule: TimeableScheduleBase, offset: float
 ) -> Iterator[Tuple[float, Dict[str, Any]]]:
     """Gets each pulse of the compiled schedule, those within it too, with its start in
     seconds
@@ -216,12 +228,12 @@ def _get_timed_pulses(
     for schedulable in schedule.schedulables.values():
         start = offset + schedulable["abs_time"]
         operation = schedule.operations[schedulable["operation_id"]]
-        if isinstance(operation, ScheduleBase):
+        if isinstance(operation, TimeableScheduleBase):
             yield from _get_timed_pulses(operation, start)
             continue
         if operation.data.get("acquisition_info"):
             raise ValueError("an acquisition has no OpenPulse counterpart in a defcal")
-        for pulse in operation.data["pulse_info"]:
+        for pulse in _get_pulse_infos(operation):
             yield start + pulse.get("t0", 0.0), pulse
 
 
@@ -319,3 +331,9 @@ def _format_complex(value: complex) -> str:
         return repr(real)
     sign = "-" if imag < 0 else "+"
     return f"{real!r}{sign}{abs(imag)!r}im"
+
+
+def _get_pulse_infos(operation: Operation) -> List[Dict[str, Any]]:
+    """Gets the operation's pulse infos, which qblox-scheduler keeps as one or a list"""
+    infos = operation.data.get("pulse_info") or []
+    return [infos] if isinstance(infos, dict) else list(infos)

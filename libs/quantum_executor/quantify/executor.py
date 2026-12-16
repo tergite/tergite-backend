@@ -2,6 +2,7 @@
 #
 # (C) Axel Andersson (2022)
 # (C) Martin Ahindura (2025)
+# (C) Copyright Chalmers Next Labs AB 2026
 #
 # This code is licensed under the Apache License, Version 2.0. You may
 # obtain a copy of this license in the LICENSE.txt file in the root directory
@@ -19,24 +20,25 @@
 This module implements the quantify executor.
 """
 
+import asyncio
 import logging
 import os
 import time
-from contextlib import nullcontext
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Dict, List, Optional, Tuple, Union
 
+import numpy as np
 import qblox_instruments
 import toml
+import xarray as xr
+from qblox_scheduler.analysis.data_handling import OutputDirectoryManager
+from qblox_scheduler.backends.graph_compilation import SerialCompiler
+from qblox_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfig
+from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
+from qblox_scheduler.instrument_coordinator import InstrumentCoordinator
+from qblox_scheduler.instrument_coordinator.components.qblox import ClusterComponent
+from qblox_scheduler.schedules import TimeableSchedule
 from qcodes import Instrument
-from quantify_core.data.handling import set_datadir
-from quantify_scheduler import Schedule
-from quantify_scheduler.backends.graph_compilation import SerialCompiler
-from quantify_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfig
-from quantify_scheduler.device_under_test.quantum_device import QuantumDevice
-from quantify_scheduler.instrument_coordinator import InstrumentCoordinator
-from quantify_scheduler.instrument_coordinator.components.qblox import ClusterComponent
-from tergite_tuner.utils.types.enums import MeasurementMode, SPIMode
 from tergite_twin.instruments import TwinCluster
 from tergite_twin.lab import Lab
 from threadpoolctl import threadpool_limits
@@ -46,12 +48,17 @@ from libs.quantum_executor.base.circuits import CircuitExperiment, QasmCircuit
 from libs.quantum_executor.base.executor import QuantumExecutor
 from libs.quantum_executor.base.quantum_job.dtos import NativeQobjConfig
 from libs.quantum_executor.base.quantum_job.typing import QExperimentResult
+from libs.quantum_executor.quantify.calibrators import (
+    CalibrationFiles,
+    CalibrationHardware,
+    CalibratorName,
+    get_calibrator,
+)
 from libs.quantum_executor.quantify.defcals import add_pulse_calibration
-from libs.quantum_executor.quantify.device import apply_calibration
+from libs.quantum_executor.quantify.device import CORE_ELEMENTS, apply_calibration
 from libs.quantum_executor.quantify.experiments import get_circuit_experiments
 from libs.quantum_executor.quantify.scheduling import get_compilation_config
-from libs.quantum_executor.quantify.simulated_chip.tuner import connect_tuner_to_chip
-from libs.quantum_executor.quantify.simulated_chip.twin import get_lab
+from libs.quantum_executor.quantify.simulated_chip.twin import create_twin, get_lab
 from libs.quantum_executor.quantify.utils.config import (
     InstrumentConfig,
     QuantifyMetadata,
@@ -60,7 +67,6 @@ from libs.quantum_executor.quantify.utils.config import (
 from libs.quantum_executor.utils.logger import ExperimentLogger
 
 from ...device_parameters import DeviceCalibration
-from .utils.calibration import recalibrate
 
 _QBLOX_CLUSTER_TYPE_MAP: Dict[str, qblox_instruments.ClusterType] = {
     "QCM": qblox_instruments.ClusterType.CLUSTER_QCM,
@@ -89,6 +95,7 @@ class QuantifyExecutor(QuantumExecutor):
         calib_device_conf: Path | os.PathLike[str],
         calib_spi_conf: Path | os.PathLike[str],
         calib_seed_file: Path | os.PathLike[str],
+        calibrator: CalibratorName = "tuner",
         **kwargs,
     ):
         """
@@ -103,21 +110,29 @@ class QuantifyExecutor(QuantumExecutor):
             calib_device_conf: the configuration file for the entire devices during calibration
             calib_spi_conf: the configuration file for the spi during calibration
             calib_seed_file: the calibration seed file
+            calibrator: the calibrator the device recalibrates with; none never
+                recalibrates it
 
         Raises:
-            FileNotFoundError: tergite-tuner's config {file} not found
+            ModuleNotFoundError: the calibrator {name} needs tergite-backend[{extra}] ...
+            FileNotFoundError: {owner}'s config {file} not found
         """
-        _check_tuner_configs_exist(calib_node_conf, calib_device_conf, calib_spi_conf)
         self.calib_seed_file = calib_seed_file
-        self.calib_spi_conf = calib_spi_conf
-        self.calib_device_conf = calib_device_conf
-        self.calib_node_conf = calib_node_conf
+        self._calibrator = get_calibrator(
+            calibrator,
+            CalibrationFiles(
+                seed_file=Path(calib_seed_file),
+                device_config=Path(calib_device_conf),
+                spi_config=Path(calib_spi_conf),
+                node_config=Path(calib_node_conf),
+            ),
+        )
         self.quantify_config = load_quantify_config(quantify_config_file)
         self.quantify_metadata = QuantifyMetadata.from_yaml(quantify_metadata_file)
         self.device_name = backend_config.general_config.name
         self.is_cluster_reset_allowed = is_cluster_reset_allowed
 
-        set_datadir(data_dir)
+        OutputDirectoryManager.set_datadir(data_dir)
         super().__init__(data_dir=data_dir, backend_config=backend_config)
         self._experiment_delay = self.quantify_metadata.experiment_delay
         self._lab = _get_lab(
@@ -135,22 +150,39 @@ class QuantifyExecutor(QuantumExecutor):
             should_reset_clusters=should_reset and is_cluster_reset_allowed
         )
         self._compiler = SerialCompiler(name=f"{self.device_name}_compiler")
-        self._quantum_device = _get_quantum_device(
-            self.device_name, self.quantify_config
+        self._quantum_device = QuantumDevice(
+            self.device_name, hardware_config=self.quantify_config
         )
-        apply_calibration(self._quantum_device, backend_config)
+        self._elements = (
+            self._calibrator.elements if self._calibrator is not None else CORE_ELEMENTS
+        )
+        self._apply_calibration()
 
     def recalibrate(self, **kwargs) -> DeviceCalibration | None:
         """Recalibrates the executor
 
         Returns:
-            the final device calibration state after recalibration
+            the final device calibration state after recalibration; none if the device
+            has no calibrator or no cluster
         """
         cluster = _get_recalibration_cluster(self.quantify_metadata)
-        if cluster is None:
+        if cluster is None or self._calibrator is None:
             return None
 
-        results = self._recalibrate_cluster(*cluster)
+        name, conf = cluster
+        results = self._calibrator.recalibrate(
+            CalibrationHardware(
+                backend_config=self.backend_config,
+                coordinator=self._coordinator,
+                cluster_name=name,
+                cluster_config=conf,
+                metadata=self.quantify_metadata,
+                hardware_config=self.quantify_config,
+                quantum_device=self._quantum_device,
+                data_dir=Path(self.data_dir),
+                lab=self._lab,
+            )
+        )
         if isinstance(results, DeviceCalibration):
             logging.info(f"calibration complete. Saving to {self.calib_seed_file}...")
             _save_calibration_seed(results, self.calib_seed_file)
@@ -158,7 +190,7 @@ class QuantifyExecutor(QuantumExecutor):
             self.backend_config = self.backend_config.model_copy(
                 update={"calibration_config": results.to_calibration_config()}
             )
-            apply_calibration(self._quantum_device, self.backend_config)
+            self._apply_calibration()
         return results
 
     def add_pulse_calibration(
@@ -181,7 +213,7 @@ class QuantifyExecutor(QuantumExecutor):
 
     def to_circuit_experiments(
         self, circuits: List[QasmCircuit], native_config: NativeQobjConfig, /
-    ) -> List[CircuitExperiment[Schedule]]:
+    ) -> List[CircuitExperiment[TimeableSchedule]]:
         """Compiles the circuits of a gate-level job to gate-level schedules for the
         device's transmons, each circuit qubit i being the i-th qubit by its number
 
@@ -205,7 +237,7 @@ class QuantifyExecutor(QuantumExecutor):
 
     def run_native(
         self,
-        experiment: CircuitExperiment[Schedule],
+        experiment: CircuitExperiment[TimeableSchedule],
         *,
         native_config: NativeQobjConfig,
         logger: ExperimentLogger,
@@ -238,9 +270,21 @@ class QuantifyExecutor(QuantumExecutor):
         self._coordinator.prepare(compiled_schedule)
         self._coordinator.start()
         self._coordinator.wait_done(timeout_sec=10)
-        results = self._coordinator.retrieve_acquisition()
+        return _to_acq_index_layout(self._coordinator.retrieve_acquisition())
 
-        return results
+    def _apply_calibration(self) -> None:
+        """Sets the quantum device's elements, of the calibrator's classes, from the
+        backend config's calibration and the calibrator's rough parameters"""
+        apply_calibration(
+            self._quantum_device,
+            self.backend_config,
+            self._elements,
+            get_rough_parameters=(
+                self._calibrator.get_rough_parameters
+                if self._calibrator is not None
+                else None
+            ),
+        )
 
     def _get_coordinator(self, should_reset_clusters: bool) -> InstrumentCoordinator:
         """Gets the coordinator of the executor's clusters, cached across executors of the
@@ -260,7 +304,7 @@ class QuantifyExecutor(QuantumExecutor):
         # FIXME: This global is unnatural but QCoDeS' delegation force us to make
         #   all instruments globals
         self.__class__._close_cached_instruments()
-        qblox_instruments.Cluster.close_all()
+        _close_all_clusters()
 
         # FIXME: Saving to the class variable just to escape the garbage collector
         #   since QCoDeS already keeps these instruments as globals
@@ -284,55 +328,6 @@ class QuantifyExecutor(QuantumExecutor):
         cached_instruments[self.coordinator_name] = coordinator
         return coordinator
 
-    def _recalibrate_cluster(
-        self, name: str, conf: InstrumentConfig
-    ) -> DeviceCalibration | None:
-        """Recalibrates the device through the cluster with tergite-tuner: a simulated
-        chip as the tuner would real hardware, its cluster a dummy the chip is behind"""
-        if self._lab is None:
-            return self._run_tuner(name, conf, is_real=not conf.is_dummy)
-        # without an SPI rack, each coupler sits at its flux offset, as at a current set
-        # and watched by hand
-        is_following = _get_spi_rack(self.quantify_metadata) is not None
-        with connect_tuner_to_chip(self._lab) if is_following else nullcontext():
-            return self._run_tuner(name, conf, is_real=True)
-
-    def _run_tuner(
-        self, name: str, conf: InstrumentConfig, is_real: bool
-    ) -> DeviceCalibration | None:
-        """Runs tergite-tuner's recalibration on the executor's own cluster, coordinator
-        and quantum device, which it leaves open, in its real cluster mode or its dummy one"""
-        backend_config = self.backend_config
-        cluster_mode = MeasurementMode.real if is_real else MeasurementMode.dummy
-        logging.info(f"recalibrating {name} in {cluster_mode} mode...")
-        return recalibrate(
-            backend_config=backend_config,
-            results_file=Path(self.calib_seed_file).with_suffix(".tuner.json"),
-            cluster=self._coordinator.get_component(f"ic_{name}").instrument,
-            coordinator=self._coordinator,
-            quantum_device=self._quantum_device,
-            cluster_mode=cluster_mode,
-            stdout_log_level=25,
-            file_log_level=25,
-            cluster_ip=conf.ip_address,
-            data_dir=Path(self.data_dir),
-            **_get_spi_options(self.quantify_metadata),
-            qubits=backend_config.device_config.qubit_ids,
-            couplers=[
-                f"{q1}_{q2}"
-                for q1, q2 in backend_config.device_config.coupling_dict.values()
-            ],
-            is_recalibration=True,
-            ignore_spec=True,
-            save_plot=False,
-            fixed_duration_couplers=backend_config.device_config.fixed_duration_couplers,
-            reverse_phase_qubits=backend_config.device_config.reverse_phase_qubits,
-            cluster_config=self.quantify_config,
-            spi_config=self.calib_spi_conf,
-            device_config=self.calib_device_conf,
-            node_config=self.calib_node_conf,
-        )
-
     def close(self) -> None:
         """Stops and closes the clusters, those of every other QuantifyExecutor too"""
         self._coordinator.stop()
@@ -340,7 +335,7 @@ class QuantifyExecutor(QuantumExecutor):
         #   Unfortunately, this means closing one instance of this class closes
         #   all clusters of all other instances. But if we don't, __init__ will be a problem
         #   especially in automated tests
-        qblox_instruments.Cluster.close_all()
+        _close_all_clusters()
         self._coordinator.close_all()
         self.__class__._non_gc_instruments.clear()
 
@@ -374,7 +369,7 @@ def _create_clusters(
         (
             _create_cluster(name, conf)
             if lab is None
-            else TwinCluster(name, lab, _get_dummy_modules(conf))
+            else create_twin(name, lab, _get_dummy_modules(conf))
         )
         for name, conf in metadata.root.items()
         if conf.instrument_type == "Cluster"
@@ -453,38 +448,10 @@ def _get_lab(
     return get_lab(simulator.chip, hardware_config, clusters[0])
 
 
-def _get_spi_rack(metadata: QuantifyMetadata) -> Optional[InstrumentConfig]:
-    """Gets the config of the SPI rack the metadata lists, or None if it lists none"""
-    racks = [
-        conf for conf in metadata.root.values() if conf.instrument_type == "SPI-Rack"
-    ]
-    return racks[0] if racks else None
-
-
-def _get_spi_options(metadata: QuantifyMetadata) -> Dict[str, Any]:
-    """Gets tergite-tuner's options of the metadata's SPI rack: its real one, on its
-    port, unless the rack is a dummy or there is none"""
-    rack = _get_spi_rack(metadata)
-    if rack is None or rack.is_dummy:
-        return {"spi_mode": SPIMode.dummy}
-    return {"spi_mode": SPIMode.real, "spi_serial_port": rack.port}
-
-
-def _get_quantum_device(name: str, quantify_config: Any) -> QuantumDevice:
-    """Gets the quantum device of the name, which QCoDeS keeps once made, with the
-    hardware config"""
-    try:
-        device = Instrument.find_instrument(name, QuantumDevice)
-    except KeyError:
-        device = QuantumDevice(name)
-    device.hardware_config(quantify_config)
-    return device
-
-
 def _get_recalibration_cluster(
     metadata: QuantifyMetadata,
 ) -> Optional[Tuple[str, InstrumentConfig]]:
-    """Gets the name and config of the one cluster the metadata lists, which tergite-tuner
+    """Gets the name and config of the one cluster the metadata lists, which the calibrator
     recalibrates through, or None if it lists none
 
     Raises:
@@ -497,18 +464,57 @@ def _get_recalibration_cluster(
     ]
     if len(clusters) > 1:
         raise ValueError(
-            "recalibration runs through one cluster, as tergite_tuner does, "
+            "recalibration runs through one cluster, as the calibrators do, "
             f"but the quantify metadata lists {len(clusters)}"
         )
     return clusters[0] if clusters else None
 
 
-def _check_tuner_configs_exist(*files: Path | os.PathLike[str]) -> None:
-    """Checks that the configs of tergite-tuner, which recalibrates the device, exist
+def _to_acq_index_layout(dataset: xr.Dataset) -> xr.Dataset:
+    """Lays out each channel's acquisitions as quantify-scheduler did:
+    ``(repetition, acq_index_<channel>)`` when appended, ``(acq_index_<channel>,)`` when
+    averaged
 
-    Raises:
-        FileNotFoundError: tergite-tuner's config {file} not found
+    qblox-scheduler returns them flat, their repetitions and indices as coordinates.
     """
-    for file in files:
-        if not Path(file).exists():
-            raise FileNotFoundError(f"tergite-tuner's config {file} not found")
+    laid_out = xr.Dataset()
+    for channel in dataset.data_vars:
+        data = dataset[channel]
+        acq_index = data["acq_index"].values.astype(int)
+        dim = f"acq_index_{channel}"
+        if "repetition" not in data.coords:
+            order = np.argsort(acq_index, kind="stable")
+            laid_out[channel] = ((dim,), data.values[order])
+            continue
+
+        repetition = data["repetition"].values.astype(int)
+        values = np.empty((repetition.max() + 1, acq_index.max() + 1), data.dtype)
+        values[repetition, acq_index] = data.values
+        laid_out[channel] = (("repetition", dim), values)
+    return laid_out
+
+
+def _close_all_clusters() -> None:
+    """Closes every cluster QCoDeS keeps, and the event loops of their transports, their
+    modules' too, which qblox-instruments leaves open, three file descriptors each"""
+    loops = [
+        loop
+        # QCoDeS lists a class's own instances only, not its subclasses'
+        for kind in (qblox_instruments.Cluster, TwinCluster)
+        for cluster in kind.instances()
+        for loop in _get_event_loops(cluster)
+    ]
+    qblox_instruments.Cluster.close_all()
+    for loop in loops:
+        if not loop.is_running() and not loop.is_closed():
+            loop.close()
+
+
+def _get_event_loops(
+    cluster: qblox_instruments.Cluster,
+) -> List[asyncio.AbstractEventLoop]:
+    """Gets the event loops of the cluster's transport and its modules'"""
+    transport = getattr(cluster, "_transport", None)
+    modules = getattr(transport, "_modules", None) or {}
+    loops = [getattr(each, "loop", None) for each in [transport, *modules.values()]]
+    return [loop for loop in loops if isinstance(loop, asyncio.AbstractEventLoop)]

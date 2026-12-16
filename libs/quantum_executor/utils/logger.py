@@ -1,6 +1,7 @@
 # This code is part of Tergite
 #
 # (C) Axel Andersson (2022)
+# (C) Copyright Chalmers Next Labs AB 2026
 #
 # This code is licensed under the Apache License, Version 2.0. You may
 # obtain a copy of this license in the LICENSE.txt file in the root directory
@@ -21,11 +22,11 @@ from typing import Dict, Optional, Union
 
 import pandas as pd
 import tabulate
-from quantify_core.data.handling import locate_experiment_container
-from quantify_core.data.types import TUID
-from quantify_scheduler import Schedule
-from quantify_scheduler.schedules import CompiledSchedule
+from qblox_scheduler.operations.control_flow_library import LoopOperation
+from qblox_scheduler.quantify_utils import TUID
+from qblox_scheduler.schedules import CompiledSchedule, TimeableSchedule
 
+from .folders import locate_experiment_container
 from .general import load_config, search_nested
 
 
@@ -149,18 +150,19 @@ class ExperimentLogger:
 
         return program_set
 
-    def log_schedule(self, schedule: Union["Schedule", "CompiledSchedule"], /):
+    def log_schedule(self, schedule: Union["TimeableSchedule", "CompiledSchedule"], /):
         """Log the timing table for a Quantify schedule.
         When the current schedule has changed operations since the last one logged, the entire
         current timing table is logged. If they are identical, it is not logged again.
         Either way, it is written to compiled_schedule_expected.csv in the experiment's folder.
+        The table is of one repetition of the schedule.
 
         Args:
             schedule: the schedule whose timing table is to be logged
         """
         # catch deprecation warnings, let Quantify fix those
         # with warnings.catch_warnings(record=True) as _:
-        df = schedule.timing_table.data
+        df = _get_repetition(schedule).timing_table.data
 
         df.sort_values("abs_time", inplace=True)
         df.drop(["waveform_op_id"], axis=1, inplace=True)
@@ -299,3 +301,14 @@ class ExperimentLogger:
             self.info(
                 f"+{len(added_loc)} lines. Q1ASM:\n+++ {self.format_Q1ASM(sequencer, added_loc)}"
             )
+
+
+def _get_repetition(
+    schedule: Union["TimeableSchedule", "CompiledSchedule"],
+) -> Union["TimeableSchedule", "CompiledSchedule"]:
+    """Gets the schedule of one repetition of the compiled schedule, which qblox-scheduler
+    compiles to a loop of its repetitions, whose timing table would list each of them"""
+    operations = list(schedule.operations.values())
+    if len(operations) == 1 and isinstance(operations[0], LoopOperation):
+        return operations[0].body
+    return schedule

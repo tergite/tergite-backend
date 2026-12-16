@@ -19,24 +19,25 @@ from dataclasses import dataclass
 from typing import Collection, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
-from quantify_scheduler import Schedule
-from quantify_scheduler.operations.acquisition_library import SSBIntegrationComplex
-from quantify_scheduler.operations.gate_library import CZ, Measure, Reset, Rxy, Rz
-from quantify_scheduler.operations.operation import Operation
-from quantify_scheduler.operations.pulse_library import (
+from qblox_scheduler.enums import BinMode as QbloxBinMode
+from qblox_scheduler.operations.acquisition_library import SSBIntegrationComplex
+from qblox_scheduler.operations.gate_library import CZ, Measure, Reset, Rxy, Rz
+from qblox_scheduler.operations.operation import Operation
+from qblox_scheduler.operations.pulse_library import (
     IdlePulse,
     NumericalPulse,
     ResetClockPhase,
     SetClockFrequency,
     ShiftClockPhase,
 )
-from quantify_scheduler.resources import ClockResource
-from quantify_scheduler.schedules.schedule import Schedulable
+from qblox_scheduler.resources import ClockResource
+from qblox_scheduler.schedules import TimeableSchedule
+from qblox_scheduler.schedules.schedule import Schedulable
 
 from utils.exc import UnsupportedCircuitError
 
 from ..base import gates
-from ..base.quantum_job.dtos import NativeQobjConfig
+from ..base.quantum_job.dtos import BinMode, MeasProtocol, NativeQobjConfig
 from .device import QBLOX_TIMEGRID_INTERVAL, get_element_name
 from .scheduling import get_clbit_name, mark_holds
 
@@ -61,7 +62,7 @@ def get_circuit_schedule(
     calibrated_elements: Collection[str],
     frames: Optional[DeviceFrames] = None,
     mirrored_elements: Collection[str] = (),
-) -> Schedule:
+) -> TimeableSchedule:
     """Gets the gate-level schedule of the circuit, for the device's transmons: its gates'
     operations in order, each marked with the transmons and classical bits it holds, which
     get_compilation_config's ALAP step times
@@ -97,7 +98,7 @@ def get_circuit_schedule(
             f"but the device has {len(element_names)}"
         )
 
-    schedule = Schedule(circuit.name, repetitions=native_config.shots)
+    schedule = TimeableSchedule(circuit.name, repetitions=native_config.shots)
     relaxation = schedule.add(IdlePulse(duration=RELAXATION_DURATION))
     mark_holds(relaxation, element_names)
     frequencies = _reset_frame_frequencies(schedule, circuit, frames, start=relaxation)
@@ -119,7 +120,7 @@ def get_circuit_schedule(
 
 
 def _reset_frame_frequencies(
-    schedule: Schedule,
+    schedule: TimeableSchedule,
     circuit: gates.NativeCircuit,
     frames: Optional[DeviceFrames],
     start: Schedulable,
@@ -143,7 +144,7 @@ def _reset_frame_frequencies(
         frequencies[frame] = _get_frame_frequency(frame, frames)
         _, clock = _get_port_clock(frame)
         schedule.add(
-            SetClockFrequency(clock=clock, clock_freq_new=frequencies[frame]),
+            SetClockFrequency(clock=clock, frequency=frequencies[frame]),
             ref_op=start,
             ref_pt="start",
         )
@@ -191,7 +192,7 @@ def _get_operations(
     frames: Optional[DeviceFrames],
     frequencies: Dict[gates.Frame, float],
     mirrored_elements: Collection[str],
-) -> List[Operation | Schedule]:
+) -> List[Operation | TimeableSchedule]:
     """Gets the quantify operations of a native gate, in order; none for a delay of no
     duration. A rotation's phase on a mirrored transmon is negated
 
@@ -247,7 +248,7 @@ def _get_pulse_schedule(
     frames: Optional[DeviceFrames],
     frequencies: Dict[gates.Frame, float],
     mirrored_elements: Collection[str],
-) -> Schedule:
+) -> TimeableSchedule:
     """Gets the schedule of a pulse-level block, each frame's operations one after the
     other from its start, on the Qblox time grid; a phase or frequency update takes a grid
     interval, as a sequencer takes one at a time. The frequencies of the frames changed so
@@ -256,7 +257,7 @@ def _get_pulse_schedule(
     Raises:
         UnsupportedCircuitError: frame {name} is not one of the device's: {names}
     """
-    schedule = Schedule("pulses")
+    schedule = TimeableSchedule("pulses")
     start = schedule.add(IdlePulse(duration=0))
     cursors: Dict[gates.Frame, float] = {}
     for op in block.operations:
@@ -307,9 +308,9 @@ def _get_measure(
     return Measure(
         element,
         acq_channel=gate.channel,
-        acq_index=0,
+        coords={"acq_index": 0},
         acq_protocol=native_config.protocol.value,
-        bin_mode=native_config.bin_mode.value,
+        bin_mode=_get_bin_mode(native_config),
     )
 
 
@@ -349,7 +350,7 @@ def _get_frame_operations(
             frequencies[op.frame] = current + op.frequency
         else:
             frequencies[op.frame] = op.frequency
-        update = SetClockFrequency(clock=clock, clock_freq_new=frequencies[op.frame])
+        update = SetClockFrequency(clock=clock, frequency=frequencies[op.frame])
         return [(update, QBLOX_TIMEGRID_INTERVAL)]
     if isinstance(op, gates.FrameDelay):
         return [(None, op.duration)]
@@ -358,14 +359,14 @@ def _get_frame_operations(
         clock=clock,
         duration=_to_timegrid_after(op.duration),
         acq_channel=op.channel,
-        acq_index=0,
-        bin_mode=native_config.bin_mode.value,
+        coords={"acq_index": 0},
+        bin_mode=_get_bin_mode(native_config),
     )
     return [(acquisition, op.duration)]
 
 
 def _add_coupler_clock(
-    schedule: Schedule, frame: gates.Frame, frames: Optional[DeviceFrames]
+    schedule: TimeableSchedule, frame: gates.Frame, frames: Optional[DeviceFrames]
 ) -> None:
     """Adds the coupler's clock at its calibrated frequency, once, as the device's
     transmons, which define the clocks of drives and readouts, define none for it"""
@@ -428,3 +429,14 @@ def _to_timegrid_after(seconds: float) -> float:
     """Gets the first time on the Qblox time grid at or after the given one, in seconds,
     so that what follows on a frame starts on the grid"""
     return math.ceil(seconds / QBLOX_TIMEGRID_INTERVAL - 1e-9) * QBLOX_TIMEGRID_INTERVAL
+
+
+def _get_bin_mode(native_config: NativeQobjConfig) -> str:
+    """Gets the bin mode of the native config's acquisitions in qblox-scheduler, which
+    averages an integration over the shots with average_append"""
+    if (
+        native_config.bin_mode is BinMode.AVERAGE
+        and native_config.protocol is MeasProtocol.SSB_INTEGRATION_COMPLEX
+    ):
+        return QbloxBinMode.AVERAGE_APPEND.value
+    return native_config.bin_mode.value

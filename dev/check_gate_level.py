@@ -32,8 +32,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, Iterator, List, Optional, Sequence, Set
 
-from quantify_scheduler.backends import SerialCompiler
-from quantify_scheduler.device_under_test.quantum_device import QuantumDevice
+from qblox_scheduler.backends.graph_compilation import SerialCompiler
+from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
 
 from libs.device_parameters import BackendConfig, DeviceCalibration
 from libs.device_parameters.dtos import CalibrationValue, CouplerCalibration
@@ -237,7 +237,7 @@ def _check_compilation(
     resonators = {resonator.id: resonator for resonator in calibration.resonators or []}
 
     device = QuantumDevice(f"{backend_config.general_config.name}_gate_level_check")
-    device.hardware_config(hardware_config)
+    device.hardware_config = hardware_config
     apply_calibration(device, backend_config)
     try:
         for index, (qubit_id, name) in enumerate(zip(qubit_ids, element_names)):
@@ -280,7 +280,6 @@ def _check_compilation(
             )
     finally:
         remove_elements(device)
-        device.close()
 
 
 def _check_port_clock(
@@ -343,7 +342,7 @@ def _get_nco_frequencies(
         native_config,
         element_names=element_names,
         edge_names=get_edge_names(device),
-        calibrated_elements=list(device.elements()),
+        calibrated_elements=list(device.elements),
     )
     compiled = SerialCompiler(name="gate_level_check").compile(
         schedule, config=get_compilation_config(device)

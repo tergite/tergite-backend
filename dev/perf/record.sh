@@ -69,7 +69,7 @@ start_stack() {
   trap stop_stack EXIT
   write_env_file
 
-  UV_PROJECT_ENVIRONMENT="$WORK_PATH/venv" uv sync -q --frozen --no-dev --project "$ROOT_PATH"
+  UV_PROJECT_ENVIRONMENT="$WORK_PATH/venv" uv sync -q --frozen --no-dev --extra tuner --project "$ROOT_PATH"
   # read on import, so the stub worker's swap of the executor sees the device
   export BCC_ENV_FILE="$WORK_PATH/perf.env"
   (cd "$ROOT_PATH" && exec "$WORK_PATH/venv/bin/python" -m dev.perf.mss_stub --port "$MSS_PORT") \

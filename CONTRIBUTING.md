@@ -77,7 +77,7 @@ All signed CLAs are emails to us at <quantum-nextlabs@chalmers.se>.
 ## Set up and test
 
 Set up the project as the [README's quick start](./README.md#quick-start) does, up to
-`uv sync --dev`, then:
+`uv sync --dev --extra tuner`, then:
 
 ```shell
 source .venv/bin/activate

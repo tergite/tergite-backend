@@ -11,7 +11,6 @@
 # that they have been altered from the originals.
 """Tests of the quantify schedules of gate-level circuits"""
 
-import gc
 import json
 import math
 from typing import Any, Collection, Dict, Generator, List, Optional
@@ -26,7 +25,6 @@ from libs.quantum_executor.base.circuits import QasmCircuit
 from libs.quantum_executor.base.qasm import to_native_circuit
 from libs.quantum_executor.base.quantum_job.dtos import NativeQobjConfig
 from libs.quantum_executor.quantify.scheduling import get_compilation_config
-from tests.utils.chips import close_device
 from tests.utils.circuits import get_gate_level_seed, get_qasm
 from tests.utils.env import (
     TEST_BACKEND_SETTINGS_FILE,
@@ -48,7 +46,7 @@ _NS = 1e-9
 @pytest.fixture
 def quantum_device() -> Generator[Any, Any, None]:
     """A quantum device without hardware, its transmons and edges from the test seed"""
-    from quantify_scheduler.device_under_test.quantum_device import QuantumDevice
+    from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
 
     from libs.quantum_executor.quantify.device import apply_calibration
 
@@ -58,7 +56,6 @@ def quantum_device() -> Generator[Any, Any, None]:
     )
     apply_calibration(device, backend_config)
     yield device
-    close_device(device)
 
 
 @pytest.fixture
@@ -73,20 +70,19 @@ def calibrated_backend_config(tmp_path) -> BackendConfig:
 @pytest.fixture
 def calibrated_device(calibrated_backend_config) -> Generator[Any, Any, None]:
     """A quantum device without hardware, of the calibrated backend config"""
-    from quantify_scheduler.device_under_test.quantum_device import QuantumDevice
+    from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
 
     from libs.quantum_executor.quantify.device import apply_calibration
 
     device = QuantumDevice("test_pulse_level_circuits")
     apply_calibration(device, calibrated_backend_config)
     yield device
-    close_device(device)
 
 
 def test_each_shot_starts_after_the_qubits_relax(quantum_device):
     """The first operation of a shot waits RELAXATION_DURATION, so that a shot does not
     start in the state the last one left"""
-    from quantify_scheduler.backends.graph_compilation import SerialCompiler
+    from qblox_scheduler.backends.graph_compilation import SerialCompiler
 
     from libs.quantum_executor.quantify.circuits import (
         RELAXATION_DURATION,
@@ -102,7 +98,7 @@ def test_each_shot_starts_after_the_qubits_relax(quantum_device):
     )
 
     idle, measure = list(schedule.schedulables)
-    assert compiled.schedulables[measure]["abs_time"] == RELAXATION_DURATION
+    assert _get_shot(compiled).schedulables[measure]["abs_time"] == RELAXATION_DURATION
 
 
 def test_a_reset_of_one_qubit_leaves_no_other_idle(quantum_device):
@@ -259,7 +255,7 @@ def test_circuit_wider_than_the_device_is_refused(quantum_device):
 def test_a_czs_phase_corrections_go_to_its_qubits_by_role(tmp_path, roles, expected):
     """Each correction is its control's or its target's, as the calibration names them,
     or else as the coupler's name orders its qubits"""
-    from quantify_scheduler.device_under_test.quantum_device import QuantumDevice
+    from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
 
     from libs.quantum_executor.quantify.device import apply_calibration
 
@@ -278,15 +274,14 @@ def test_a_czs_phase_corrections_go_to_its_qubits_by_role(tmp_path, roles, expec
         "control": math.degrees(coupler["control_rz_lambda"]),
         "target": math.degrees(coupler["target_rz_lambda"]),
     }
-    got = (edge.cz.parent_phase_correction(), edge.cz.child_phase_correction())
-    close_device(device)
+    got = (edge.cz.parent_phase_correction, edge.cz.child_phase_correction)
     assert got == pytest.approx(tuple(corrections[role] for role in expected))
 
 
 def test_a_couplers_cz_plays_at_its_calibrated_frequency(tmp_path):
     """tergite-tuner keeps the CZ's frequency as its offset from the downconversion
     frequency, so the edge converts it both ways"""
-    from quantify_scheduler.device_under_test.quantum_device import QuantumDevice
+    from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
 
     from libs.quantum_executor.quantify.device import (
         apply_calibration,
@@ -304,32 +299,8 @@ def test_a_couplers_cz_plays_at_its_calibrated_frequency(tmp_path):
 
     cz_config = edge.generate_edge_config()["q12_q13"]["CZ"]
     frame_frequency = get_frame_frequencies(device)["q12_q13_coupler"]
-    close_device(device)
     assert cz_config.factory_kwargs["square_freq"] == pytest.approx(frequency)
     assert frame_frequency == pytest.approx(frequency)
-
-
-def test_a_device_reapplied_after_its_instruments_closed_keeps_the_new_ones(
-    quantum_device,
-):
-    """QCoDeS holds instruments only weakly, so the device must hold the new ones"""
-    from qcodes.instrument import Instrument
-
-    from libs.quantum_executor.quantify.device import apply_calibration
-
-    names = [*quantum_device.elements(), *quantum_device.edges()]
-    for name in names:
-        Instrument.find_instrument(name).close()
-
-    apply_calibration(
-        quantum_device,
-        BackendConfig.from_toml(
-            TEST_BACKEND_SETTINGS_FILE, seed_file=TEST_QUANTIFY_SEED_FILE
-        ),
-    )
-    gc.collect()
-
-    assert [name for name in names if not Instrument.exist(name)] == []
 
 
 def test_a_device_reapplied_without_its_couplers_drops_their_edges(quantum_device):
@@ -348,8 +319,35 @@ def test_a_device_reapplied_without_its_couplers_drops_their_edges(quantum_devic
 
     apply_calibration(quantum_device, without_couplers)
 
-    assert list(quantum_device.edges()) == []
-    assert list(quantum_device.elements()) == ["q12", "q13", "q14"]
+    assert list(quantum_device.edges) == []
+    assert list(quantum_device.elements) == ["q12", "q13", "q14"]
+
+
+def test_the_logged_timing_table_is_of_one_shot(quantum_device, tmp_path):
+    from qblox_scheduler.backends.graph_compilation import SerialCompiler
+    from qblox_scheduler.quantify_utils import gen_tuid
+
+    from libs.quantum_executor.quantify.circuits import get_circuit_schedule
+    from libs.quantum_executor.utils.folders import create_exp_folder
+    from libs.quantum_executor.utils.logger import ExperimentLogger
+
+    native_config = NativeQobjConfig.from_measurement_settings(
+        meas_level=2, meas_return="single", shots=3, n_qubits=3
+    )
+    circuit = _get_circuit([gates.Measure(qubit=0, clbit=0, channel=0)])
+    schedule = get_circuit_schedule(
+        circuit, native_config, **_get_kwargs(quantum_device)
+    )
+    compiled = SerialCompiler("test").compile(
+        schedule, config=get_compilation_config(quantum_device)
+    )
+    tuid = gen_tuid()
+    create_exp_folder(tuid, datadir=str(tmp_path))
+
+    ExperimentLogger(tuid, datadir=tmp_path).log_schedule(compiled)
+
+    (table,) = tmp_path.glob("*/*/compiled_schedule_expected.csv")
+    assert sum("SSBIntegrationComplex" in line for line in table.open()) == 1
 
 
 @pytest.mark.parametrize("qubit_id, expected", [(6, "q06"), (12, "q12")])
@@ -434,9 +432,9 @@ def test_a_frame_whose_frequency_changes_starts_each_shot_at_its_own(calibrated_
         for operation in _get_all_operations(schedule)
         if type(operation).__name__ == "SetClockFrequency"
     ]
-    drive_frequency = calibrated_device.get_element("q12").clock_freqs.f01()
-    assert reset.data["pulse_info"][0]["clock_freq_new"] == drive_frequency
-    assert shift.data["pulse_info"][0]["clock_freq_new"] == drive_frequency - 1e6
+    drive_frequency = calibrated_device.get_element("q12").clock_freqs.f01
+    assert reset.data["pulse_info"]["clock_freq_new"] == drive_frequency
+    assert shift.data["pulse_info"]["clock_freq_new"] == drive_frequency - 1e6
 
 
 def test_a_frame_the_device_has_not_is_refused(calibrated_device):
@@ -518,7 +516,7 @@ def test_a_cal_blocks_phases_turn_the_other_way_on_a_mirrored_drive(calibrated_d
     got = [
         (info["clock"], info["phase_shift"])
         for operation in _get_all_operations(schedule)
-        for info in operation.data["pulse_info"]
+        for info in _get_pulse_infos(operation)
         if "phase_shift" in info
     ]
     assert got == [
@@ -586,7 +584,7 @@ def _get_kwargs(quantum_device) -> Dict[str, Any]:
     return {
         "element_names": _ELEMENTS,
         "edge_names": get_edge_names(quantum_device),
-        "calibrated_elements": list(quantum_device.elements()),
+        "calibrated_elements": list(quantum_device.elements),
     }
 
 
@@ -594,29 +592,27 @@ def _get_measure_duration(quantum_device, element: str) -> float:
     """Gets the seconds a measurement of the device's transmon takes: its pulse, or its
     acquisition after the delay, whichever ends later"""
     measure = quantum_device.get_element(element).measure
-    return max(
-        measure.pulse_duration(), measure.acq_delay() + measure.integration_time()
-    )
+    return max(measure.pulse_duration, measure.acq_delay + measure.integration_time)
 
 
 def _get_cz_duration(quantum_device) -> float:
     """Gets the seconds the device's CZ of q12 and q13 takes, as quantify compiles it"""
-    from quantify_scheduler import Schedule
-    from quantify_scheduler.backends.graph_compilation import SerialCompiler
-    from quantify_scheduler.operations.gate_library import CZ
+    from qblox_scheduler.backends.graph_compilation import SerialCompiler
+    from qblox_scheduler.operations.gate_library import CZ
+    from qblox_scheduler.schedules import TimeableSchedule
 
-    schedule = Schedule("cz")
+    schedule = TimeableSchedule("cz")
     schedule.add(CZ(qC="q12", qT="q13"))
     compiled = SerialCompiler("test").compile(
         schedule, config=quantum_device.generate_compilation_config()
     )
-    return compiled.duration
+    return _get_shot(compiled).duration
 
 
 def _get_start_times(quantum_device, circuit: gates.NativeCircuit) -> List[float]:
     """Gets when each operation of the circuit's compiled schedule starts, in the order
     they were added, from the end of the idle each shot starts with"""
-    from quantify_scheduler.backends.graph_compilation import SerialCompiler
+    from qblox_scheduler.backends.graph_compilation import SerialCompiler
 
     from libs.quantum_executor.quantify.circuits import get_circuit_schedule
 
@@ -628,15 +624,16 @@ def _get_start_times(quantum_device, circuit: gates.NativeCircuit) -> List[float
     )
     from libs.quantum_executor.quantify.circuits import RELAXATION_DURATION
 
+    shot = _get_shot(compiled)
     _, *times = [
-        compiled.schedulables[label]["abs_time"] for label in schedule.schedulables
+        shot.schedulables[label]["abs_time"] for label in schedule.schedulables
     ]
     return [time - RELAXATION_DURATION for time in times]
 
 
 def _get_gate_operations(schedule) -> List[Any]:
     """Gets the schedule's operations but the idle each shot starts with"""
-    from quantify_scheduler.operations.pulse_library import IdlePulse
+    from qblox_scheduler.operations.pulse_library import IdlePulse
 
     return [
         operation
@@ -672,7 +669,7 @@ def _get_pulse_times(quantum_device, circuit: gates.NativeCircuit) -> Dict[Any, 
     """Gets when each operation of the circuit's compiled schedule starts, in seconds, by
     its kind, as the timing table writes it, and its port, or its clock where it has no
     port"""
-    from quantify_scheduler.backends.graph_compilation import SerialCompiler
+    from qblox_scheduler.backends.graph_compilation import SerialCompiler
 
     compiled = SerialCompiler("test").compile(
         _get_schedule(quantum_device, circuit),
@@ -699,15 +696,15 @@ def _get_played(
     """Gets what the circuit's compiled schedule plays, in time order: each waveform's
     samples and each phase shift, with the nanosecond it starts at and its port, or its
     clock where it has none"""
-    from quantify_scheduler.backends.graph_compilation import SerialCompiler
-    from quantify_scheduler.helpers.waveforms import get_waveform
+    from qblox_scheduler.backends.graph_compilation import SerialCompiler
+    from qblox_scheduler.helpers.waveforms import get_waveform
 
     compiled = SerialCompiler("test").compile(
         _get_schedule(quantum_device, circuit, mirrored_elements),
         config=get_compilation_config(quantum_device),
     )
     played = []
-    for start, pulse in _get_timed_pulses(compiled, 0.0):
+    for start, pulse in _get_timed_pulses(_get_shot(compiled), 0.0):
         if pulse.get("wf_func") is not None and pulse.get("port"):
             samples = get_waveform(pulse, sampling_rate=1 / _NS)
             played.append((round(start / _NS), pulse["port"], samples))
@@ -719,7 +716,7 @@ def _get_played(
 def _get_hardware_config(lo_frequencies: Optional[Dict[str, float]] = None) -> Any:
     """Gets the dummy clusters' hardware config, the transmons' drive LOs at the given
     frequencies, in hertz, by their names"""
-    from quantify_scheduler.backends.qblox_backend import (
+    from qblox_scheduler.backends.qblox_backend import (
         QbloxHardwareCompilationConfig,
     )
 
@@ -741,7 +738,7 @@ def _get_timed_pulses(schedule, offset: float) -> List[Any]:
         if hasattr(operation, "schedulables"):
             timed_pulses.extend(_get_timed_pulses(operation, start))
             continue
-        for pulse in operation.data.get("pulse_info", []):
+        for pulse in _get_pulse_infos(operation):
             timed_pulses.append((start + pulse.get("t0", 0.0), pulse))
     return timed_pulses
 
@@ -755,3 +752,25 @@ def _get_all_operations(schedule) -> List[Any]:
         else:
             operations.append(operation)
     return operations
+
+
+def _get_pulse_infos(operation) -> List[Dict[str, Any]]:
+    """Gets the operation's pulse infos, which qblox-scheduler keeps as one or a list"""
+    infos = operation.data.get("pulse_info") or []
+    return [infos] if isinstance(infos, dict) else list(infos)
+
+
+def _get_shot(compiled) -> Any:
+    """Gets the compiled schedule of one shot: qblox-scheduler compiles the repetitions
+    to a loop whose body resets the clocks' phases, idles and then plays it"""
+    from qblox_scheduler.operations.control_flow_library import LoopOperation
+    from qblox_scheduler.schedules.schedule import TimeableScheduleBase
+
+    (loop,) = compiled.operations.values()
+    assert isinstance(loop, LoopOperation)
+    (shot,) = [
+        operation
+        for operation in loop.body.operations.values()
+        if isinstance(operation, TimeableScheduleBase)
+    ]
+    return shot

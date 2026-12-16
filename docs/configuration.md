@@ -16,8 +16,12 @@ cp .env.example .env
 
 We use two templates for how to configure this application to control the
 [QBLOX instruments](https://qblox-qblox-instruments.readthedocs-hosted.com/en/main/index.html) that control the quantum computer:
-[`quantify-config.example.json`](../quantify-config.example.json), quantify-scheduler's hardware compilation config,
+[`quantify-config.example.json`](../quantify-config.example.json), qblox-scheduler's hardware compilation config,
 and [`quantify-metadata.example.yml`](../quantify-metadata.example.yml), the clusters' addresses and modules.
+
+Its `config_type` is `"QbloxHardwareCompilationConfig"`; quantify-scheduler's
+`"quantify_scheduler.backends.qblox_backend.QbloxHardwareCompilationConfig"` still loads, with a
+deprecation warning.
 
 Just copy them to `quantify-config.json` and `quantify-metadata.yml`, in the root folder of the project, and update their variables and you are good to go.
 
@@ -41,7 +45,7 @@ cp tests/fixtures/dummy-quantify-metadata.yml quantify-metadata.yml
 ```
 
 _NOTE: You can find out more about the configuration properties in the quantify-config file by 
-visiting the [quantify_scheduler docs](https://quantify-os.org/docs/quantify-scheduler/dev/reference/qblox/Cluster.html)
+visiting the [qblox-scheduler docs](https://docs.qblox.com)
 and the [QCoDeS drivers docs](https://microsoft.github.io/Qcodes/)._  
 
 _NOTE: You could choose to use different names for these files e.g. `foobar.json`.
@@ -62,6 +66,30 @@ declares more is refused at upload with 422.
 
 _NOTE: You don't need to pass the `.env` file, the `backend_config.toml` file or the quantify files to the 
 start script as these are automatically loaded for you._  
+
+### Calibrators
+
+A device recalibrates with the calibrator `BCC_CALIBRATOR` names, which the backend's extra
+of the same name installs; the core backend installs none:
+
+| `BCC_CALIBRATOR` | Install | Recalibrates with |
+| --- | --- | --- |
+| `tuner` (default) | `pip install "tergite-backend[tuner]"` | tergite-tuner, from `BCC_CALIBRATION_DEVICE_CONFIG_FILE`, `BCC_CALIBRATION_SPI_CONFIG_FILE` and `BCC_CALIBRATION_NODE_CONFIG_FILE` |
+| `bragi` | `uv sync --extra bragi` | bragi-quantum, from `BCC_CALIBRATION_DEVICE_CONFIG_FILE` and `BCC_CALIBRATION_SPI_CONFIG_FILE` |
+| `none` | `pip install tergite-backend` | nothing: the device keeps its seed's calibration |
+
+A device whose calibrator is not installed refuses to start, naming the extra to install.
+The calibrator runs on the device's own cluster, instrument coordinator and quantum device,
+and leaves them open.
+
+bragi-quantum is not on PyPI yet, so its extra installs from git with uv only, which takes the
+members of its workspace from the same commit. It reads the same configs as the tuner: the
+device config's rough parameters, under the names it gives them, where the seed has no
+calibration, and each coupler's `spi_module_number` and `dac_name` from the SPI config. The
+node config is the tuner's alone: bragi sweeps as its own node registry says. bragi keeps its
+results in `{seed}.bragi.json`, beside the seed, and starts the next recalibration from them; it
+writes nothing else. On a simulated device, it plays the recalibration on the device's own
+simulated chip.
 
 #### Pulse-level Limits
 

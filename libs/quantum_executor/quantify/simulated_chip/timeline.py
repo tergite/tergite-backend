@@ -10,25 +10,52 @@
 # copyright notice, and modified files need to carry a notice indicating
 # that they have been altered from the originals.
 """What a schedule compiled for the clusters plays, on the clusters' grid of samples: its
-pulses, the changes of its clocks, its resets and its acquisitions, a loop's body once
+pulses, the changes of its clocks, its resets and its acquisitions. A loop whose body
+depends on the loop's variables is unrolled, each iteration with its variables' values;
+any other loop's body plays once, each of its iterations read out from it, as do the
+repetitions of the schedule, which qblox-scheduler compiles to such a loop
 """
 
+import ast
 import math
+import re
 from bisect import bisect_right
 from dataclasses import dataclass, field
-from typing import Any, Dict, Hashable, Iterator, List, Optional, Tuple
+from typing import (
+    Any,
+    Dict,
+    Hashable,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Set,
+    Tuple,
+    Union,
+)
 
 import numpy as np
-from quantify_scheduler.enums import BinMode
-from quantify_scheduler.helpers.waveforms import get_waveform
-from quantify_scheduler.operations.control_flow_library import LoopOperation
-from quantify_scheduler.schedules.schedule import ScheduleBase
+from qblox_scheduler.backends.qblox.constants import MAX_NCO_FREQ_HZ
+from qblox_scheduler.enums import BinMode
+from qblox_scheduler.helpers.waveforms import get_waveform
+from qblox_scheduler.operations.control_flow_library import LoopOperation
+from qblox_scheduler.operations.expressions import Expression
+from qblox_scheduler.operations.operation import Operation
+from qblox_scheduler.operations.variables import Variable
+from qblox_scheduler.schedules.schedule import TimeableScheduleBase
 
 # the clusters' sampling interval, in seconds
 SAMPLE = 1e-9
 # the waveforms sampled, by their pulses' keys, and how many are kept
 _WAVEFORMS: Dict[Hashable, np.ndarray] = {}
 _MAX_WAVEFORMS = 100_000
+# qblox-scheduler compiles a reset of several transmons to a schedule of this name, which
+# keeps none of the gate's info
+_MULTIPLEXED_RESET = re.compile(r"Inner schedule for Reset\((.*)\)")
+
+# the values of the variables of the unrolled loops an operation is in
+Values = Mapping[Expression, Any]
+_TimedOperation = Tuple[int, Any, tuple, Tuple["Loop", ...], Values]
 
 
 @dataclass(frozen=True)
@@ -70,19 +97,37 @@ class Reset:
 
 
 @dataclass(frozen=True)
+class Loop:
+    """A loop around an acquisition
+
+    Attributes:
+        repetitions: how many times its body runs
+        iteration: the iteration the acquisition is in, if the loop is unrolled; None if
+            its body plays once for all its iterations
+    """
+
+    repetitions: int
+    iteration: Optional[int] = None
+
+
+@dataclass(frozen=True)
 class Acquisition:
-    """An acquisition, with the loops it is in, outermost first, each its repetitions and
-    the samples of one of them"""
+    """An acquisition, with the loops it is in, outermost first
+
+    Attributes:
+        label: the names of the schedulables it is in, None for a loop's body, by which
+            qblox-scheduler numbers its acquisition indices
+    """
 
     start: int
     duration: int
     port: str
     clock: str
-    channel: int
-    index: int
+    channel: Hashable
     bin_mode: BinMode
     protocol: str
-    loops: Tuple[Tuple[int, int], ...] = ()
+    label: Tuple[Optional[str], ...] = ()
+    loops: Tuple[Loop, ...] = ()
 
     @property
     def element(self) -> str:
@@ -92,14 +137,9 @@ class Acquisition:
     @property
     def iterations(self) -> int:
         """How many times it runs in one repetition of the schedule"""
-        return math.prod(repetitions for repetitions, _ in self.loops)
-
-    def get_starts(self) -> np.ndarray:
-        """Gets its start in each iteration of its loops, in the order they run"""
-        starts = np.array([self.start])
-        for repetitions, period in self.loops:
-            starts = (starts[:, np.newaxis] + period * np.arange(repetitions)).ravel()
-        return starts
+        return math.prod(
+            loop.repetitions for loop in self.loops if loop.iteration is None
+        )
 
 
 @dataclass
@@ -186,8 +226,8 @@ class Clocks:
         return self._states[clock][max(position, 0)]
 
 
-def get_timeline(compiled: ScheduleBase) -> Timeline:
-    """Gets what the compiled schedule plays, a loop's body once, at its first iteration
+def get_timeline(compiled: TimeableScheduleBase) -> Timeline:
+    """Gets what the compiled schedule plays
 
     Args:
         compiled: the schedule, compiled for the clusters
@@ -197,11 +237,12 @@ def get_timeline(compiled: ScheduleBase) -> Timeline:
 
     Raises:
         ValueError: the simulated chip plays no {operation}
+        ValueError: the simulated chip cannot evaluate {expression}
     """
     timeline = Timeline(repetitions=compiled.repetitions)
     offsets: Dict[Tuple[str, str], List[Tuple[int, complex]]] = {}
-    for start, operation, loops in _get_timed_operations(compiled, 0, ()):
-        _add_operation(timeline, offsets, start, operation, loops)
+    for start, operation, label, loops, values in _Unroller().get_operations(compiled):
+        _add_operation(timeline, offsets, start, operation, label, loops, values)
     timeline.pulses.extend(_get_offset_pulses(offsets))
     timeline.pulses.sort(key=lambda pulse: pulse.start)
     timeline.clock_changes.sort(key=lambda change: change.start)
@@ -224,32 +265,93 @@ def get_turns(frequency: float, samples: Any) -> Any:
     return (math.fmod(frequency * SAMPLE, 1.0) * samples) % 1.0
 
 
-def _get_timed_operations(
-    schedule: ScheduleBase, offset: int, loops: Tuple[Tuple[int, int], ...]
-) -> Iterator[Tuple[int, Any, Tuple[Tuple[int, int], ...]]]:
-    """Gets each operation of the schedule, those in its schedules and loops too, with its
-    start in samples and the loops it is in
+class _Unroller:
+    """Walks a schedule's operations, unrolling the loops whose bodies need it"""
 
-    Raises:
-        ValueError: the simulated chip plays no {operation}
-    """
-    for schedulable in schedule.schedulables.values():
-        start = offset + _to_samples(schedulable["abs_time"])
-        operation = schedule.operations[schedulable["operation_id"]]
-        if isinstance(operation, ScheduleBase):
-            yield from _get_timed_operations(operation, start, loops)
-        elif isinstance(operation, LoopOperation):
-            body = operation.body
-            loop = (operation.data["control_flow_info"]["repetitions"],)
-            loop += (_to_samples(body.duration),)
-            if isinstance(body, ScheduleBase):
-                yield from _get_timed_operations(body, start, loops + (loop,))
+    def __init__(self) -> None:
+        # whether each loop's body depends on its variables, by the loop's id
+        self._is_dependent: Dict[int, bool] = {}
+
+    def get_operations(
+        self,
+        schedule: TimeableScheduleBase,
+        offset: int = 0,
+        label: tuple = (),
+        loops: Tuple[Loop, ...] = (),
+        values: Optional[Values] = None,
+    ) -> Iterator[_TimedOperation]:
+        """Gets each operation of the schedule, those of its schedules and loops too, with
+        its start in samples, its label, the loops it is in and the values of the
+        variables of its unrolled loops
+
+        Raises:
+            ValueError: the simulated chip plays no {operation}
+            ValueError: the simulated chip cannot evaluate {expression}
+        """
+        values = values or {}
+        for schedulable in schedule.schedulables.values():
+            start = offset + _to_samples(_resolve(schedulable["abs_time"], values))
+            operation = schedule.operations[schedulable["operation_id"]]
+            name = (*label, schedulable["name"])
+            if isinstance(operation, TimeableScheduleBase) and not _get_reset_elements(
+                operation
+            ):
+                yield from self.get_operations(operation, start, name, loops, values)
+            elif isinstance(operation, LoopOperation):
+                yield from self._get_loop_operations(
+                    operation, start, (*name, None), loops, values
+                )
+            elif "control_flow_info" in operation.data:
+                raise ValueError(f"the simulated chip plays no {operation.name}")
             else:
-                yield start, body, loops + (loop,)
-        elif "control_flow_info" in operation.data:
-            raise ValueError(f"the simulated chip plays no {operation.name}")
+                yield start, operation, name, loops, values
+
+    def _get_loop_operations(
+        self,
+        loop: LoopOperation,
+        start: int,
+        label: tuple,
+        loops: Tuple[Loop, ...],
+        values: Values,
+    ) -> Iterator[_TimedOperation]:
+        """Gets the operations of a loop's body, once or for each of its iterations"""
+        if id(loop) not in self._is_dependent:
+            self._is_dependent[id(loop)] = _is_dependent(loop.body, set(loop.domain))
+        if not self._is_dependent[id(loop)]:
+            yield from self._get_body_operations(
+                loop.body, start, label, (*loops, Loop(loop.repetitions)), values
+            )
+            return
+        for iteration in range(loop.repetitions):
+            iteration_values = {
+                **values,
+                **{
+                    variable: domain[iteration]
+                    for variable, domain in loop.domain.items()
+                },
+            }
+            yield from self._get_body_operations(
+                loop.body,
+                start,
+                label,
+                (*loops, Loop(loop.repetitions, iteration)),
+                iteration_values,
+            )
+            start += _to_samples(_resolve(loop.body.duration, iteration_values))
+
+    def _get_body_operations(
+        self,
+        body: Union[Operation, TimeableScheduleBase],
+        start: int,
+        label: tuple,
+        loops: Tuple[Loop, ...],
+        values: Values,
+    ) -> Iterator[_TimedOperation]:
+        """Gets the operations of a loop's body, a schedule or an operation"""
+        if isinstance(body, TimeableScheduleBase):
+            yield from self.get_operations(body, start, label, loops, values)
         else:
-            yield start, operation, loops
+            yield start, body, label, loops, values
 
 
 def _add_operation(
@@ -257,18 +359,23 @@ def _add_operation(
     offsets: Dict[Tuple[str, str], List[Tuple[int, complex]]],
     start: int,
     operation: Any,
-    loops: Tuple[Tuple[int, int], ...],
+    label: tuple,
+    loops: Tuple[Loop, ...],
+    values: Values,
 ) -> None:
     """Adds what the operation plays to the timeline, its voltage offsets to the offsets
     of their port and clock"""
-    gate_info = operation.data.get("gate_info", {})
-    if gate_info.get("operation_type") == "reset":
-        elements = tuple(gate_info["device_elements"])
+    elements = _get_reset_elements(operation)
+    if elements:
         timeline.resets.append(Reset(start=start, elements=elements))
         return
-    for info in operation.data.get("pulse_info", []):
+    for raw in _get_infos(operation.data, "pulse_info"):
+        info = _resolve_info(raw, values)
+        if isinstance(raw.get("clock_freq_new"), Variable):
+            info["clock_freq_new"] = _to_clock_frequency(info)
         _add_pulse_info(timeline, offsets, start + _to_samples(info["t0"]), info)
-    for info in operation.data.get("acquisition_info", []):
+    for raw in _get_infos(operation.data, "acquisition_info"):
+        info = _resolve_info(raw, values)
         timeline.acquisitions.append(
             Acquisition(
                 start=start + _to_samples(info["t0"]),
@@ -276,9 +383,9 @@ def _add_operation(
                 port=info["port"],
                 clock=info["clock"],
                 channel=info["acq_channel"],
-                index=info["acq_index"],
                 bin_mode=BinMode(info["bin_mode"]),
                 protocol=info["protocol"],
+                label=label,
                 loops=loops,
             )
         )
@@ -298,9 +405,9 @@ def _add_pulse_info(
     elif info.get("reset_clock_phase"):
         timeline.clock_changes.append(ClockChange(start, clock, is_reset=True))
     elif "phase_shift" in info:
-        # a shift turns the carrier back, so that it turns later pulses' axes the other
-        # way from their own phase, as a virtual Z of quantify's gates does
-        shift = -info["phase_shift"] / 360
+        # the clusters add a shift to the phase their oscillator's frequency advances,
+        # as qblox-scheduler takes a pulse's own phase to be
+        shift = info["phase_shift"] / 360
         timeline.clock_changes.append(ClockChange(start, clock, phase_shift=shift))
     elif "clock_freq_new" in info:
         timeline.clock_changes.append(
@@ -329,19 +436,104 @@ def _get_offset_pulses(
                 )
 
 
-def _get_clock_frequencies(schedule: ScheduleBase) -> Dict[str, float]:
+def _get_clock_frequencies(schedule: TimeableScheduleBase) -> Dict[str, float]:
     """Gets the frequency of each clock of the schedule and of those within it, in hertz"""
     frequencies = {}
     for operation in schedule.operations.values():
         if isinstance(operation, LoopOperation):
             operation = operation.body
-        if isinstance(operation, ScheduleBase):
+        if isinstance(operation, TimeableScheduleBase):
             frequencies.update(_get_clock_frequencies(operation))
     for name, resource in schedule.resources.items():
         frequency = resource.data.get("freq")
-        if frequency is not None and not math.isnan(frequency):
+        if isinstance(frequency, (int, float)) and not math.isnan(frequency):
             frequencies[name] = frequency
     return frequencies
+
+
+def _get_reset_elements(operation: Any) -> Tuple[str, ...]:
+    """Gets the transmons the operation resets, none if it is no reset"""
+    if isinstance(operation, TimeableScheduleBase):
+        match = _MULTIPLEXED_RESET.fullmatch(operation.name)
+        if match is None:
+            return ()
+        return tuple(ast.literal_eval(f"({match.group(1)},)"))
+    gate_info = operation.data.get("gate_info") or {}
+    if gate_info.get("operation_type") == "reset":
+        return tuple(gate_info["device_elements"])
+    return ()
+
+
+def _get_infos(data: Mapping[str, Any], key: str) -> List[Dict[str, Any]]:
+    """Gets an operation's pulse or acquisition infos, which it keeps as one or a list"""
+    infos = data.get(key) or []
+    return [infos] if isinstance(infos, Mapping) else list(infos)
+
+
+def _is_dependent(operation: Any, variables: Set[Variable]) -> bool:
+    """Whether what the operation plays, or when, depends on any of the variables; an
+    acquisition's coordinates label its data and play nothing"""
+    if not variables:
+        return False
+    if isinstance(operation, TimeableScheduleBase):
+        return any(
+            _is_variable_in(schedulable["abs_time"], variables)
+            for schedulable in operation.schedulables.values()
+        ) or any(
+            _is_dependent(inner, variables) for inner in operation.operations.values()
+        )
+    if isinstance(operation, LoopOperation):
+        return _is_dependent(operation.body, variables)
+    infos = _get_infos(operation.data, "pulse_info") + [
+        {name: value for name, value in info.items() if name != "coords"}
+        for info in _get_infos(operation.data, "acquisition_info")
+    ]
+    return any(_is_variable_in(info, variables) for info in infos)
+
+
+def _is_variable_in(value: Any, variables: Set[Variable]) -> bool:
+    """Whether the value, or any within it, holds any of the variables"""
+    if isinstance(value, Expression):
+        return any(variable == value or variable in value for variable in variables)
+    if isinstance(value, Mapping):
+        return any(_is_variable_in(item, variables) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_is_variable_in(item, variables) for item in value)
+    return False
+
+
+def _resolve_info(info: Mapping[str, Any], values: Values) -> Dict[str, Any]:
+    """Resolves the expressions of a pulse or acquisition info, but its coordinates"""
+    return {
+        name: value if name == "coords" else _resolve(value, values)
+        for name, value in info.items()
+    }
+
+
+def _resolve(value: Any, values: Values) -> Any:
+    """Resolves the value, if an expression, with the variables' values
+
+    Raises:
+        ValueError: the simulated chip cannot evaluate {expression}
+    """
+    if not isinstance(value, Expression):
+        return value
+    evaluated = value.substitute(dict(values))
+    if isinstance(evaluated, Expression):
+        evaluated = evaluated.reduce()
+    if isinstance(evaluated, Expression):
+        raise ValueError(f"the simulated chip cannot evaluate {value}")
+    return evaluated
+
+
+def _to_clock_frequency(info: Mapping[str, Any]) -> float:
+    """Gets the clock frequency a swept SetClockFrequency sets: the compiler moves the
+    sweep's domain to the sequencer's NCO, so that the variable's values are intermediate
+    frequencies, whose clock frequency is the LO's plus theirs"""
+    frequency = info["clock_freq_new"]
+    if abs(frequency) > MAX_NCO_FREQ_HZ:
+        return frequency
+    return info["clock_freq_old"] - info["interm_freq_old"] + frequency
 
 
 def _get_samples(key: Hashable, info: Dict[str, Any]) -> np.ndarray:

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Optional
 
 from pytest_mock import MockerFixture
-from quantify_core.data.types import TUID
+from qblox_scheduler.quantify_utils import TUID
 
 from libs.quantum_executor.base import executor as base_executor
 from libs.quantum_executor.base.circuits import CircuitJobParams

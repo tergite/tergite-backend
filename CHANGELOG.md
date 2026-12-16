@@ -7,11 +7,32 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+### Added
+
+- Added the `bragi` extra and `BCC_CALIBRATOR="bragi"`, which recalibrates the device with bragi-quantum on its own
+  cluster and quantum device, from the tuner's device and SPI configs
+
 ### Changed
 
+- Changed tergite-tuner from a dependency to the `tuner` extra, `pip install "tergite-backend[tuner]"`, and added the
+  `BCC_CALIBRATOR` setting, `tuner` by default or `none`; a device whose calibrator is not installed refuses to start
+- Changed the scheduler from quantify-scheduler, which is no longer maintained, to qblox-scheduler 1.0.0b6. The quantify
+  config's `config_type` is now `"QbloxHardwareCompilationConfig"`; quantify-scheduler's import path of it still loads,
+  with a deprecation warning
+- Updated the dependencies with known vulnerabilities, among them cryptography 50, PyJWT 2.15, Starlette 1 and Pillow 13;
+  the OpenAPI spec's `ValidationError` now also lists the `input` and `ctx` that FastAPI describes
 - Changed simulated devices to play on tergite-twin's digital twin of their dummy cluster, which runs the Q1 programs,
   waveforms and NCO and LO settings the driver uploads, where before a stand-in component read the compiled schedule and
   skipped the drivers and the hardware config's wiring; a resonator's `amplitude` and `phase` are now refused
+
+### Fixed
+
+- Fixed every recalibration after a device's first failing: the tuner's results it starts from were kept with a null for
+  each value the tuner had not set, which replaced its device config's, such as the readout's durations
+- Fixed the simulated chip turning a clock's phase shift the other way from the clusters, so that a Ramsey that
+  emulates its detuning with shifts ended twice as far off; tergite-tuner's CZ phase corrections now miss on it
+- Fixed a recalibration running on past `BCC_MAX_RECALIBRATION_QUEUE_TIME` when its calibrator caught the time limit's
+  error, as a calibration's fits catch every `Exception`
 
 ## [2026.12.0-rc.1] - 2026-12-04
 

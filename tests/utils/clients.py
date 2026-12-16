@@ -13,6 +13,7 @@
 
 import importlib
 import importlib.util
+from pathlib import Path
 from typing import (
     Any,
     Generator,
@@ -76,7 +77,7 @@ def quantify_rest_client(
         new=MockQuantifyExecutor,
     )
     mocker.patch(
-        "libs.quantum_executor.quantify.utils.calibration.run_node",
+        "libs.quantum_executor.quantify.calibrators.tuner.run_node",
         new=mock_run_node,
     )
     import settings
@@ -89,14 +90,21 @@ def quantify_rest_client(
 
 
 @pytest.fixture
+def sim_1q_seed_file() -> Path:
+    """The calibration seed of the simulated 1-qubit device, which a test module may
+    override, e.g. with a copy for its recalibrations to write to"""
+    return Path(TEST_SIM_1Q_SEED_FILE)
+
+
+@pytest.fixture
 def sim_1q_rest_client(
-    request, mocker, mock_mss, monkeypatch
+    request, mocker, mock_mss, monkeypatch, sim_1q_seed_file
 ) -> Generator[TestClient, Any, None]:
     """A test client of the simulated 1-qubit device"""
     monkeypatch.setenv("BCC_EXECUTOR_TYPE", "quantify")
     monkeypatch.setenv("BCC_DEFAULT_PREFIX", TEST_DEFAULT_PREFIX_SIM_1Q)
     monkeypatch.setenv("BCC_BACKEND_SETTINGS", TEST_SIMQ1_BACKEND_SETTINGS_FILE)
-    monkeypatch.setenv("BCC_CALIBRATION_SEED", TEST_SIM_1Q_SEED_FILE)
+    monkeypatch.setenv("BCC_CALIBRATION_SEED", f"{sim_1q_seed_file}")
     use_test_durations(mocker)
     _keep_simulated_calibration(mocker)
     import settings
@@ -131,8 +139,11 @@ def sim_2q_rest_client(
 def _keep_simulated_calibration(mocker) -> None:
     """Makes a simulated device's recalibration, which each device runs as it starts, keep
     its seed's calibration rather than run tergite-tuner for minutes"""
+    if importlib.util.find_spec("tergite_tuner") is None:
+        return
     mocker.patch(
-        "libs.quantum_executor.quantify.executor.recalibrate", return_value=None
+        "libs.quantum_executor.quantify.calibrators.tuner.recalibrate",
+        return_value=None,
     )
 
 

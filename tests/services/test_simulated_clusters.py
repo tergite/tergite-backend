@@ -15,17 +15,17 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from quantify_scheduler import Schedule
-from quantify_scheduler.backends.graph_compilation import SerialCompiler
-from quantify_scheduler.enums import BinMode
-from quantify_scheduler.operations.control_flow_library import LoopOperation
-from quantify_scheduler.operations.gate_library import Measure, Reset, X
+from qblox_scheduler.backends.graph_compilation import SerialCompiler
+from qblox_scheduler.enums import BinMode
+from qblox_scheduler.operations.control_flow_library import LoopOperation
+from qblox_scheduler.operations.gate_library import Measure, Reset, X
+from qblox_scheduler.schedules import TimeableSchedule
 from tergite_tuner.utils.types.enums import MeasurementMode
+from tergite_twin.instruments import TwinCluster
 
 from libs.quantum_executor.base.circuits import QasmCircuit
 from libs.quantum_executor.base.quantum_job.dtos import NativeQobjConfig
 from tests.utils.chips import (
-    close_device,
     get_chip_backend_config,
     get_clusters_device,
 )
@@ -46,14 +46,7 @@ _SHOTS = 400
 @pytest.fixture
 def executor(tmp_path):
     """A quantify executor of the test device with the test chip"""
-    from libs.quantum_executor.quantify.executor import QuantifyExecutor
-
-    executor = QuantifyExecutor(
-        quantify_config_file=TEST_QUANTIFY_CONFIG_FILE,
-        quantify_metadata_file=TEST_QUANTIFY_METADATA_FILE,
-        backend_config=get_chip_backend_config(tmp_path),
-        **_get_calibration_kwargs(tmp_path),
-    )
+    executor = _create_executor(tmp_path)
     yield executor
     executor.close()
 
@@ -77,29 +70,29 @@ def test_a_device_with_a_chip_plays_its_circuits_on_it(executor, mocker):
 
 
 @pytest.mark.parametrize(
-    "bin_mode, loops, expected_dims",
+    "bin_mode, loops, expected_shape",
     [
-        (BinMode.AVERAGE, 0, ("acq_index_0",)),
-        (BinMode.APPEND, 0, ("repetition", "acq_index_0")),
-        (BinMode.APPEND, 4, ("repetition", "loop_repetition")),
+        (BinMode.AVERAGE_APPEND, 0, (2,)),
+        (BinMode.APPEND, 0, (600,)),
+        (BinMode.APPEND, 4, (2400,)),
     ],
 )
-def test_the_clusters_return_the_chips_acquisitions_as_quantify_shapes_them(
-    executor, tmp_path, bin_mode, loops, expected_dims
+def test_the_clusters_return_the_chips_acquisitions_as_qblox_scheduler_shapes_them(
+    executor, tmp_path, bin_mode, loops, expected_shape
 ):
+    """In one dimension, the acquisitions of each repetition one after the other"""
     device = get_clusters_device("test_simulated_clusters", tmp_path)
-    shot = Schedule("shot")
+    shot = TimeableSchedule("shot")
     shot.add(Reset("q12"))
     shot.add(X("q12"))
-    shot.add(Measure("q12", acq_index=0, bin_mode=bin_mode))
+    shot.add(Measure("q12", coords={"acq_index": 0}, bin_mode=bin_mode))
     shot.add(Reset("q12"))
-    shot.add(Measure("q12", acq_index=1, bin_mode=bin_mode))
-    schedule = Schedule("test", repetitions=300)
+    shot.add(Measure("q12", coords={"acq_index": 1}, bin_mode=bin_mode))
+    schedule = TimeableSchedule("test", repetitions=300)
     schedule.add(LoopOperation(body=shot, repetitions=loops) if loops else shot)
     compiled = SerialCompiler("test").compile(
         schedule, config=device.generate_compilation_config()
     )
-    close_device(device)
 
     coordinator = executor._coordinator
     coordinator.prepare(compiled)
@@ -108,10 +101,23 @@ def test_the_clusters_return_the_chips_acquisitions_as_quantify_shapes_them(
     values = coordinator.retrieve_acquisition()[0]
     coordinator.stop()
 
-    assert values.dims == expected_dims
-    shots = np.asarray(values).reshape(-1, 2)
+    assert values.dims == ("acq_index_0",)
+    assert values.shape == expected_shape
+    acq_index = values["acq_index"].values
+    shots = np.stack([np.asarray(values)[acq_index == index] for index in (0, 1)], 1)
     # q12's readouts of |1> and |0> lie apart, whatever the noise of its shots
     assert abs(shots[:, 0].mean() - shots[:, 1].mean()) > 5e-3
+
+
+def test_closing_the_executor_closes_the_event_loops_of_its_twins(tmp_path):
+    executor = _create_executor(tmp_path)
+    [cluster] = TwinCluster.instances()
+    transport = cluster._transport
+    loops = [each.loop for each in [transport, *transport._modules.values()] if each]
+
+    executor.close()
+
+    assert all(loop.is_closed() for loop in loops)
 
 
 def test_a_chip_behind_a_real_cluster_is_refused(tmp_path):
@@ -124,6 +130,19 @@ def test_a_chip_behind_a_real_cluster_is_refused(tmp_path):
             backend_config=get_chip_backend_config(tmp_path),
             **_get_calibration_kwargs(tmp_path),
         )
+
+
+def _create_executor(directory: Path):
+    """Creates a quantify executor of the test device with the test chip, writing to the
+    directory"""
+    from libs.quantum_executor.quantify.executor import QuantifyExecutor
+
+    return QuantifyExecutor(
+        quantify_config_file=TEST_QUANTIFY_CONFIG_FILE,
+        quantify_metadata_file=TEST_QUANTIFY_METADATA_FILE,
+        backend_config=get_chip_backend_config(directory),
+        **_get_calibration_kwargs(directory),
+    )
 
 
 def _get_calibration_kwargs(data_dir: Path) -> dict:
@@ -140,8 +159,6 @@ def _get_calibration_kwargs(data_dir: Path) -> dict:
 def test_a_chips_recalibration_runs_the_tuner_in_its_real_mode_on_the_chip(
     executor, mocker
 ):
-    from tergite_twin.instruments import TwinCluster
-
     def recalibrate(**options):
         assert options["cluster_mode"] == MeasurementMode.real
         assert options["coordinator"] is executor._coordinator
@@ -149,7 +166,8 @@ def test_a_chips_recalibration_runs_the_tuner_in_its_real_mode_on_the_chip(
         assert options["cluster"]._lab is executor._lab
 
     mocker.patch(
-        "libs.quantum_executor.quantify.executor.recalibrate", side_effect=recalibrate
+        "libs.quantum_executor.quantify.calibrators.tuner.recalibrate",
+        side_effect=recalibrate,
     )
 
     executor.recalibrate()

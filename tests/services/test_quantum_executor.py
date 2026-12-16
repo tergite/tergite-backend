@@ -12,6 +12,7 @@
 
 """Tests specific to the quantum executor service"""
 
+import os
 import shutil
 import socket
 from pathlib import Path
@@ -54,7 +55,8 @@ def test_recalibrate_refuses_more_than_one_cluster(tmp_path, mocker):
     from ..utils.env import TEST_QUANTIFY_CONFIG_FILE, TEST_QUANTIFY_METADATA_FILE
 
     calibrate = mocker.patch(
-        "libs.quantum_executor.quantify.executor.recalibrate", return_value=None
+        "libs.quantum_executor.quantify.calibrators.tuner.recalibrate",
+        return_value=None,
     )
     executor = QuantifyExecutor(
         quantify_config_file=TEST_QUANTIFY_CONFIG_FILE,
@@ -130,7 +132,8 @@ def test_recalibration_runs_the_tuner_on_the_executors_own_instruments(
             raise tuner_error
 
     mocker.patch(
-        "libs.quantum_executor.quantify.executor.recalibrate", side_effect=recalibrate
+        "libs.quantum_executor.quantify.calibrators.tuner.recalibrate",
+        side_effect=recalibrate,
     )
     executor = QuantifyExecutor(
         quantify_config_file=TEST_QUANTIFY_CONFIG_FILE,
@@ -143,7 +146,7 @@ def test_recalibration_runs_the_tuner_on_the_executors_own_instruments(
     coordinator = executor._coordinator
     transmons = [
         executor._quantum_device.get_element(name)
-        for name in executor._quantum_device.elements()
+        for name in executor._quantum_device.elements
     ]
 
     try:
@@ -156,7 +159,6 @@ def test_recalibration_runs_the_tuner_on_the_executors_own_instruments(
     assert transmons
     for transmon in transmons:
         assert isinstance(transmon, ExtendedTransmon)
-        assert Instrument.is_valid(transmon)
         assert executor._quantum_device.get_element(transmon.name) is transmon
     assert (
         coordinator.get_component(f"ic_{passed['cluster'].name}").instrument
@@ -164,6 +166,33 @@ def test_recalibration_runs_the_tuner_on_the_executors_own_instruments(
     )
     assert Instrument.is_valid(passed["cluster"])
     executor._coordinator.stop()
+
+
+def test_executors_leave_no_file_descriptors_of_their_clusters_open(tmp_path):
+    """qblox-instruments leaves a closed cluster's event loops open, three file
+    descriptors each, which a worker's executors would run out of"""
+    from libs.quantum_executor.quantify.executor import QuantifyExecutor
+
+    from ..utils.env import TEST_QUANTIFY_CONFIG_FILE, TEST_QUANTIFY_METADATA_FILE
+
+    backend_config = BackendConfig.from_toml(
+        _BACKEND_CONFIG_PATH, seed_file=_CALIBRATION_SEED_FILE
+    )
+
+    def create_executor() -> QuantifyExecutor:
+        return QuantifyExecutor(
+            quantify_config_file=TEST_QUANTIFY_CONFIG_FILE,
+            quantify_metadata_file=TEST_QUANTIFY_METADATA_FILE,
+            backend_config=backend_config,
+            **_get_calibration_kwargs(tmp_path),
+        )
+
+    create_executor().close()
+    open_count = len(os.listdir("/dev/fd"))
+    create_executor().close()
+    create_executor().close()
+
+    assert len(os.listdir("/dev/fd")) == open_count
 
 
 def test_executor_refuses_a_missing_tuner_config(tmp_path):
@@ -190,6 +219,50 @@ def test_executor_refuses_a_missing_tuner_config(tmp_path):
             backend_config,
             **kwargs,
         )
+
+
+def test_an_executor_without_a_calibrator_never_recalibrates(tmp_path):
+    from qblox_scheduler.device_under_test.transmon_element import (
+        BasicTransmonElement,
+    )
+
+    from libs.quantum_executor.quantify.device import CoreCouplerEdge
+    from libs.quantum_executor.quantify.executor import QuantifyExecutor
+
+    from ..utils.env import TEST_QUANTIFY_CONFIG_FILE, TEST_QUANTIFY_METADATA_FILE
+
+    executor = QuantifyExecutor(
+        quantify_config_file=TEST_QUANTIFY_CONFIG_FILE,
+        quantify_metadata_file=TEST_QUANTIFY_METADATA_FILE,
+        backend_config=BackendConfig.from_toml(
+            _BACKEND_CONFIG_PATH, seed_file=_CALIBRATION_SEED_FILE
+        ),
+        **_get_calibration_kwargs(tmp_path),
+        calibrator="none",
+    )
+    device = executor._quantum_device
+
+    assert executor.recalibrate() is None
+    assert {type(device.get_element(name)) for name in device.elements} == {
+        BasicTransmonElement
+    }
+    assert {type(device.get_edge(name)) for name in device.edges} == {CoreCouplerEdge}
+    executor._coordinator.stop()
+
+
+def test_a_calibrator_not_installed_is_refused_naming_its_extra(tmp_path, mocker):
+    from libs.quantum_executor.quantify.calibrators import (
+        CalibrationFiles,
+        get_calibrator,
+    )
+
+    mocker.patch(
+        "importlib.import_module",
+        side_effect=ModuleNotFoundError("No module named 'bragi_quantum'", name="x"),
+    )
+
+    with pytest.raises(ModuleNotFoundError, match=r"tergite-backend\[bragi\]"):
+        get_calibrator("bragi", CalibrationFiles(*[tmp_path] * 4))
 
 
 def _get_calibration_kwargs(data_dir: Path) -> dict:

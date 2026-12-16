@@ -83,10 +83,11 @@ def to_snapshot(
                 "port": acquisition.port,
                 "clock": acquisition.clock,
                 "channel": acquisition.channel,
-                "index": acquisition.index,
                 "bin_mode": str(acquisition.bin_mode.value),
                 "protocol": acquisition.protocol,
-                "loops": [list(loop) for loop in acquisition.loops],
+                "loops": [
+                    [loop.repetitions, loop.iteration] for loop in acquisition.loops
+                ],
             }
             for acquisition in sorted(
                 timeline.acquisitions, key=lambda item: (item.start, item.port)
