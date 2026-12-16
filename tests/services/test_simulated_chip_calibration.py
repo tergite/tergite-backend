@@ -38,7 +38,7 @@ _SHOTS = 1000
 _ELEMENTS = ("q12", "q13")
 # the recalibration on fewer points takes some six minutes alone
 _TIMEOUT = 1800
-# on the tuner's own points it takes about an hour
+# on the tuner's own points it takes some 25 minutes
 _FULL_TIMEOUT = 7200
 
 # fewer points than the tuner's over about the same ranges, in the sweeps that take the
