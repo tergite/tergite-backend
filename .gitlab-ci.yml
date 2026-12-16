@@ -21,6 +21,13 @@ variables:
     # Ensure uv uses the project-local venv for easier sourcing
     - export UV_PROJECT_ENVIRONMENT="$CI_PROJECT_DIR/.venv"
 
+# lets git, and so uv, read bragi-quantum, a private project of this GitLab that allows this
+# one's job token; for the job alone, as a shell runner keeps its git config between jobs
+.read_bragi: &read_bragi
+  - export GIT_CONFIG_COUNT=1
+  - export GIT_CONFIG_KEY_0="url.https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/.insteadOf"
+  - export GIT_CONFIG_VALUE_0="ssh://git@${CI_SERVER_HOST}/"
+
 tests:
   stage: tests
   <<: *setup_venv
@@ -63,8 +70,7 @@ bragi-tests:
   variables:
     UV_CACHE_DIR: "$CI_PROJECT_DIR/.cache/uv"
   script:
-    # bragi-quantum is a private project of this GitLab, which lets this one's job token read it
-    - git config --global url."https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/".insteadOf "ssh://git@${CI_SERVER_HOST}/"
+    - *read_bragi
     - uv sync --dev --extra bragi
     - source .venv/bin/activate
     - pytest tests/api/test_bragi_recalibration.py tests/services/test_bragi_calibrator.py tests/services/test_bragi_chip_calibration.py tests/services/test_device_elements.py
@@ -76,7 +82,8 @@ bragi-tests:
 
 # On a v* tag, as .github/workflows/release.yml does on GitHub: the deb for amd64 and the macOS
 # installer of bcc, each built on its platform, as the Python they ship and some wheels are the
-# platform's, uploaded to this project's package registry and linked from the release.
+# platform's, and bragi-quantum's wheels, uploaded to this project's package registry and
+# linked from the release.
 .package: &package
   stage: package
   needs: []
@@ -104,6 +111,7 @@ package linux:
       - .cache/uv
   script:
     - export VERSION=${CI_COMMIT_TAG#v}
+    - *read_bragi
     - pkg/build-linux.sh
     - curl -fsSL -o /tmp/nfpm.tar.gz "https://github.com/goreleaser/nfpm/releases/download/v$NFPM_VERSION/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
     - echo "$NFPM_SHA256  /tmp/nfpm.tar.gz" | sha256sum -c -
@@ -111,11 +119,11 @@ package linux:
     - pkg/render.sh >/dev/null
     - mkdir -p dist
     - ARCH=amd64 nfpm package -f build/pkg-bcc/nfpm.yaml -p deb -t dist/
-    # build-linux.sh skips apt where the image has curl, so the deb's dependencies need fresh lists
+    # build-linux.sh skips apt where the image has curl and git, so the deb's dependencies need fresh lists
     - apt-get update -qq
     - DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ./dist/*.deb
     - pkg/smoke-test.sh
-    - pkg/publish.sh dist/*.deb
+    - pkg/publish.sh dist/*.deb build/bragi/*.whl
 
 # A Mac with uv, registered with the shell executor and tagged macos, whose home folder keeps
 # uv's cache between builds; only where PUBLISH_MACOS_ARM64 is
@@ -129,6 +137,7 @@ package macos:
     - if: $CI_COMMIT_TAG =~ /^v/ && $PUBLISH_MACOS_ARM64 == "true"
   script:
     - export VERSION=${CI_COMMIT_TAG#v}
+    - *read_bragi
     - pkg/build.sh
     - pkg/macos/build.sh
     - pkg/publish.sh dist/*.pkg

@@ -13,6 +13,7 @@
 
 import configparser
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -80,6 +81,37 @@ def test_wheel_migrates_database(wheel_site, tmp_path):
             row[0] for row in connection.execute("SELECT name FROM sqlite_master")
         }
     assert {"job", "alembic_version"} <= tables
+
+
+@pytest.mark.parametrize("calibrator", ["tuner", "bragi"])
+def test_devices_import_without_what_the_packages_leave_out(calibrator):
+    pytest.importorskip(
+        {"tuner": "tergite_tuner", "bragi": "bragi_quantum"}[calibrator]
+    )
+    build_script = (_ROOT / "pkg" / "build.sh").read_text()
+    pruned = re.search(r'^pruned="(.*)"$', build_script, re.MULTILINE)[1].split()
+    stand_ins = _ROOT / "pkg" / "stand-ins"
+    stood_in = {path.stem.lower() for path in stand_ins.iterdir()}
+    missing = [name for name in pruned if name not in stood_in]
+    script = (
+        "import sys\n"
+        f"sys.modules.update(dict.fromkeys({[*missing, 'PyQt5']!r}))\n"
+        "import libs.quantum_executor.quantify.executor\n"
+        f"import libs.quantum_executor.quantify.calibrators.{calibrator}\n"
+        "import pyqtgraph\n"
+        "print(pyqtgraph.__file__)\n"
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=_ROOT,
+        env={**os.environ, "PYTHONPATH": str(stand_ins)},
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == str(stand_ins / "pyqtgraph" / "__init__.py")
 
 
 def _run_from_wheel(

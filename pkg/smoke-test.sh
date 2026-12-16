@@ -1,9 +1,9 @@
 #!/bin/sh
-# Provisions an instance of a device on clusters and one of a simulated device with the
-# installed package, and runs bcc for each, then starts its heavy worker for a minute, which
-# imports every executor dependency, failing if it stops or logs a traceback; the device on
-# clusters, whose configs are the examples, runs on their dummy clusters. It needs no MSS: as
-# root, from the repo root, `pkg/smoke-test.sh`
+# Provisions an instance of a device on clusters and two of simulated devices, one of which
+# bragi-quantum recalibrates, with the installed package, and runs bcc for each, then starts
+# its heavy worker for a minute, which imports every executor dependency, failing if it stops
+# or logs a traceback; the device on clusters, whose configs are the examples, runs on their
+# dummy clusters. It needs no MSS: as root, from the repo root, `pkg/smoke-test.sh`
 
 set -e
 
@@ -14,10 +14,11 @@ else
 	etc_dir=/etc/bcc
 fi
 
-for device in cluster sim_2q; do
+for device in cluster sim_1q sim_2q; do
 	name=smoke_$device
 	bcc-provision "$name" --device "$device" >/dev/null
 	cp tests/fixtures/mss_public_key.pem "$etc_dir/$name/public-mss-key.pem"
+	[ "$device" != sim_1q ] || echo BCC_CALIBRATOR=bragi >>"$etc_dir/$name/backend.env"
 	BCC_ENV_FILE="$etc_dir/$name/backend.env" bcc --help
 	log=$(mktemp)
 	BCC_ENV_FILE="$etc_dir/$name/backend.env" bcc worker --kind heavy >"$log" 2>&1 &

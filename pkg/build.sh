@@ -24,17 +24,21 @@ UV_PYTHON_INSTALL_DIR="$PWD/build/python" uv python install --no-bin "$version"
 python=$(UV_PYTHON_INSTALL_DIR="$PWD/build/python" uv python find --managed-python "$version")
 cp -R "$(dirname "$(dirname "$(realpath "$python")")")" "$out/python"
 
-# what qcodes and qblox-scheduler install but the backend never imports, a GUI, a notebook
-# kernel and data formats, some 400 MB, pruned with what only they need; the tests pass
-# without them
+# what qcodes and qblox-scheduler install but the backend never uses, a GUI, a notebook kernel
+# and data formats, some 400 MB, pruned with what only they need. qblox-scheduler imports some
+# of them all the same, which pkg/stand-ins/ then answers
 pruned="pyqt5 pyqt5-qt5 pyqtgraph ipython ipykernel ipywidgets dask plotly pyarrow"
-uv export --frozen --no-dev --extra tuner --no-emit-project --no-hashes \
+uv export --frozen --no-dev --extra tuner --extra bragi --no-emit-project --no-hashes \
 	$(for name in $pruned; do printf -- '--prune %s ' "$name"; done) \
 	-o build/requirements.txt >/dev/null
+pkg/build-bragi.sh build/requirements.txt build/bragi
+# bragi's packages as those wheels, not from git
+grep -v '^bragi-' build/requirements.txt >build/requirements-pypi.txt
 # through the sdist, so that the wheel holds nothing a past build left in build/
 uv build --out-dir build/wheel >/dev/null
 uv pip install --python "$out/python/bin/python3" --break-system-packages --no-deps \
-	--link-mode copy -r build/requirements.txt build/wheel/*.whl
+	--link-mode copy -r build/requirements-pypi.txt build/wheel/*.whl build/bragi/*.whl
+cp -R pkg/stand-ins/. "$("$out/python/bin/python3" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
 
 # compiled here, as the installed folder is root's, with the paths it is installed at, so that
 # a traceback shows the lines of its source
