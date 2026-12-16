@@ -2861,7 +2861,7 @@ requires-dist = [
     { name = "sqlmodel", specifier = "~=0.0.24" },
     { name = "starlette", specifier = "~=1.6" },
     { name = "tabulate", specifier = ">=0.9.0" },
-    { name = "tergite-tuner", git = "ssh://git@gitlab.quantum.chalmersnextlabs.se/chalmersnextlabs-quantum/tergite-tuner.git?branch=feature%2Fqblox-scheduler-b6" },
+    { name = "tergite-tuner", specifier = "~=2026.12.0" },
     { name = "threadpoolctl", specifier = ">=3.1" },
     { name = "toml", specifier = ">=0.10.2" },
     { name = "uvicorn", specifier = "~=0.46.0" },
@@ -2885,8 +2885,8 @@ dev = [
 
 [[package]]
 name = "tergite-tuner"
-version = "2026.10.1"
-source = { git = "ssh://git@gitlab.quantum.chalmersnextlabs.se/chalmersnextlabs-quantum/tergite-tuner.git?branch=feature%2Fqblox-scheduler-b6#da6add1c4f65228bd667860574230b501bf191ba" }
+version = "2026.12.0"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cf-xarray" },
     { name = "lmfit" },
@@ -2905,6 +2905,10 @@ dependencies = [
     { name = "scipy" },
     { name = "tomlkit" },
     { name = "xarray" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/54/40/9ea92b599e0ebcc2f3adc5af52afb8dfb42d3d8450e93c0cf5025bfc289d/tergite_tuner-2026.12.0.tar.gz", hash = "sha256:79c1aa0389a7a504564e1f8a3c6803e2d98f9f3fc258dba37350eccecbaeea39", size = 247350, upload-time = "2026-12-16T16:59:53.413Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/77/1a/98b951615bb4ea7b05071e84a67cc9c6edfea80a601ae057a5afc93185e9/tergite_tuner-2026.12.0-py3-none-any.whl", hash = "sha256:ec7d8aa10dfba489d8262e6e6efc5c4472a3a8f1159459b3afed72c50fc771a7", size = 222339, upload-time = "2026-12-16T16:59:52.259Z" },
 ]
 
 [[package]]

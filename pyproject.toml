@@ -67,7 +67,7 @@ dependencies = [
     # PyPI, and ~=1.0.0b6 would resolve to 1.0.1
     "qblox-scheduler==1.0.0b6",
     "qblox-instruments~=1.3.1",
-    "tergite-tuner~=2026.10.0",
+    "tergite-tuner~=2026.12.0",
     "numpy>=2.0",
     # Fixing networkx to the last usable one; can be changed when code is updated
     "networkx~=3.4.2",
@@ -107,10 +107,6 @@ Repository = "https://github.com/tergite/tergite-backend"
 Documentation = "https://github.com/tergite/tergite-backend/tree/main/docs"
 Issues = "https://github.com/tergite/tergite-backend/issues"
 Changelog = "https://github.com/tergite/tergite-backend/blob/main/CHANGELOG.md"
-
-[tool.uv.sources]
-# until a release of it is on PyPI
-tergite-tuner = { git = "ssh://git@gitlab.quantum.chalmersnextlabs.se/chalmersnextlabs-quantum/tergite-tuner.git", branch = "feature/qblox-scheduler-b6" }
 
 [tool.uv]
 # qblox-scheduler caps pyqt5-qt5 at 5.15.2 on Windows, which uv would otherwise take on
