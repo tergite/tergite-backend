@@ -24,7 +24,17 @@ import logging
 import math
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Literal, Mapping, Optional, Tuple
+from typing import (
+    Any,
+    Collection,
+    Dict,
+    Iterator,
+    List,
+    Literal,
+    Mapping,
+    Optional,
+    Tuple,
+)
 
 import toml
 from bragi_quantum.api.instruments import (
@@ -73,6 +83,7 @@ from libs.quantum_executor.quantify.device import (
     DRAG_NR_SIGMA,
     CZSettings,
     DeviceElements,
+    get_ahead_elements,
     get_cz_config,
     get_element_name,
 )
@@ -267,9 +278,23 @@ class BragiCalibrator(Calibrator):
             the new calibration
 
         Raises:
+            RuntimeError: bragi takes a phase shift to move a carrier ahead, but it
+                moves those of {qubits} behind
             RuntimeError: bragi's {node} failed on {elements}: {error}
         """
         device = hardware.quantum_device
+        behind_elements = set(device.elements) - get_ahead_elements(
+            device,
+            hardware.hardware_config,
+            hardware.backend_config.device_config.phase_directions,
+        )
+        # on its own simulated chip, every carrier goes ahead
+        if behind_elements and hardware.chip is None:
+            raise RuntimeError(
+                "bragi takes a phase shift to move a carrier ahead, but it moves those of "
+                f'{sorted(behind_elements)} behind: set them "ahead" in phase_directions '
+                "if they are, or recalibrate with another BCC_CALIBRATOR"
+            )
         before = DeviceState.from_device(device)
         try:
             set_readout_starts(device, hardware.backend_config)
@@ -285,6 +310,7 @@ class BragiCalibrator(Calibrator):
             report.results,
             hardware.backend_config,
             coupler_roles=get_coupler_roles(self.device_config),
+            behind_elements=behind_elements,
         )
 
     def _run(self, hardware: CalibrationHardware) -> NodeRunReport:
@@ -541,6 +567,7 @@ def to_device_calibration(
     results: CalibrationResults,
     backend_config: BackendConfig,
     coupler_roles: Optional[Mapping[str, Tuple[str, str]]] = None,
+    behind_elements: Collection[str] = (),
 ) -> DeviceCalibration:
     """Gets the device's calibration from bragi's results of a recalibration: its
     transmons' and couplers' state, and its readout's discriminators
@@ -550,6 +577,8 @@ def to_device_calibration(
         backend_config: the backend's config
         coupler_roles: each coupler's control and target qubits; a coupler without
             them takes the order of its name
+        behind_elements: the transmons whose carrier a phase shift moves behind, on which
+            bragi's phase corrections, shifts that move it ahead, are negated
 
     Returns:
         the calibration
@@ -574,7 +603,7 @@ def to_device_calibration(
                 edge,
                 coupler_id=coupler_ids[name],
                 roles=(coupler_roles or {}).get(name, tuple(name.split("_"))),
-                reverse_phase_qubits=device_config.reverse_phase_qubits,
+                behind_elements=behind_elements,
             )
             for name, edge in results.device.couplers.items()
             if name in coupler_ids
@@ -644,7 +673,9 @@ def open_simulated_chip(hardware: CalibrationHardware) -> Iterator[Optional[Any]
     component = hardware.coordinator.get_component(f"ic_{hardware.cluster_name}")
     chip = SimulatedChip(
         ChipConfig.model_validate(
-            hardware.backend_config.simulator.chip.model_dump(mode="json")
+            hardware.backend_config.simulator.chip.model_dump(
+                mode="json", exclude={"qubits": {"__all__": {"phase_direction"}}}
+            )
         ),
         should_follow_currents=hardware.chip.should_follow_currents,
     )
@@ -715,10 +746,10 @@ def _to_coupler(
     edge: BragiCouplerEdge,
     coupler_id: int,
     roles: Tuple[str, str],
-    reverse_phase_qubits: Tuple[str, ...],
+    behind_elements: Collection[str],
 ) -> CouplerCalibration:
     """Gets a coupler's calibration from its edge's state, its phase corrections in
-    radians by control and target, negated for the qubits whose phase is reversed"""
+    radians by control and target, negated for the qubits whose carrier a shift moves behind"""
     control_qubit, target_qubit = roles
     parent_phase, child_phase = edge.get_phase_corrections()
     phases = {
@@ -726,8 +757,7 @@ def _to_coupler(
         edge.child_element_name: child_phase,
     }
     control_phase, target_phase = (
-        -phases[qubit] if qubit in reverse_phase_qubits else phases[qubit]
-        for qubit in roles
+        -phases[qubit] if qubit in behind_elements else phases[qubit] for qubit in roles
     )
     return CouplerCalibration(
         id=coupler_id,

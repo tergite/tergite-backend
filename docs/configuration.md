@@ -93,6 +93,32 @@ its own node registry says. bragi keeps its results in `{seed}.bragi.json`, besi
 and starts the next recalibration from them; it writes nothing else. On a simulated device, it
 plays the recalibration on its own simulated chip, of the backend's chip config.
 
+#### Phase Directions
+
+A virtual Z and a CZ's phase corrections shift the phase of a qubit's drive. Whether a positive
+shift moves the carrier ahead or behind differs between qubits and setups, and may change with
+the wiring or the LOs. Say which for each qubit in `backend_config.toml`:
+
+```toml
+[device_config.phase_directions]
+q12 = "behind"
+q14 = "ahead"
+```
+
+A qubit left out is `"ahead"` if its drive's LO, in the hardware config, sits below its
+frequency, and `"behind"` if not, as was found on hardware. Jobs, the published `defcal`s and
+either calibrator follow the setting, so recalibrate the couplers after changing it.
+
+If a qubit's is wrong, its CZs do not entangle after a recalibration, and `sx; rz(pi/2);
+ry(pi/2);` leaves it in |0> instead of |1>. That circuit is a quick way to find it on a qubit
+whose `x` is calibrated.
+
+`reverse_phase_qubits`, which it replaces, still loads with a deprecation warning: its qubits
+are `"ahead"`.
+
+bragi takes every shift to move a carrier ahead, so a recalibration with it is refused on
+clusters where a qubit's is `"behind"`.
+
 #### Pulse-level Limits
 
 A device runs pulse-level jobs, OpenQASM 3 with OpenPulse `cal` blocks and `defcal`s, only
@@ -138,8 +164,8 @@ qubits' frequencies must lie within reach of their LOs in the quantify hardware 
 `readout_iq` and `readout_noise` of the QuTiP simulators it replaced are refused.
 
 - Each pulse plays at its clock's frequency, detuned from the chip's true frequency, on a
-  transmon of three levels with the chip's anharmonicity, Rabi frequency, T1 and T2; a reset
-  takes it to |0>.
+  transmon of three levels with the chip's anharmonicity, Rabi frequency, T1 and T2, and its
+  `phase_direction`, if given; a reset takes it to |0>.
 - A measurement integrates its hanger resonator's response to the readout pulse: a dip at
   `frequency` with the transmon in |0>, moved by `dispersive_shift` in |1> and twice that in
   |2>, and towards `bare_frequency` as the readout amplitude nears `critical_amplitude`. An

@@ -12,6 +12,7 @@
 """Tests of how the bragi calibrator maps the backend's configs onto bragi-quantum's"""
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict
 
 import pytest
@@ -227,6 +228,44 @@ def test_bragis_device_state_gives_back_the_calibration_it_was_set_from(
     for key, value in _get_values(expected).items():
         # the device puts its times on the 4 ns grid
         assert got_values[key] == pytest.approx(value, abs=4e-9), key
+
+
+def test_bragis_phase_corrections_are_negated_where_a_shift_moves_the_carrier_behind(
+    backend_config,
+):
+    device = QuantumDevice("test_bragi_behind")
+    apply_calibration(device, backend_config, BRAGI_ELEMENTS)
+    results = CalibrationResults(device=DeviceState.from_device(device))
+
+    ahead, behind = (
+        to_device_calibration(results, backend_config, behind_elements=elements)
+        for elements in ((), ("q13",))
+    )
+
+    for before, after in zip(ahead.couplers, behind.couplers):
+        for role in ("control", "target"):
+            sign = -1 if getattr(before, f"{role}_qubit") == "q13" else 1
+            phase = getattr(before, f"{role}_rz_lambda").value
+            assert getattr(after, f"{role}_rz_lambda").value == sign * phase
+
+
+def test_bragi_refuses_to_recalibrate_qubits_whose_carrier_a_shift_moves_behind(
+    calibrator, backend_config
+):
+    """As its Ramsey would move their frequency away from the qubit"""
+    device = QuantumDevice("test_bragi_refuses")
+    apply_calibration(device, backend_config, BRAGI_ELEMENTS)
+    directions = dict.fromkeys(backend_config.device_config.qubit_ids, "ahead")
+    backend_config.device_config.phase_directions = {**directions, "q13": "behind"}
+    hardware = SimpleNamespace(
+        quantum_device=device,
+        hardware_config=None,
+        backend_config=backend_config,
+        chip=None,
+    )
+
+    with pytest.raises(RuntimeError, match=r"those of \['q13'\] behind"):
+        calibrator.recalibrate(hardware)
 
 
 def _get_values(calibration: DeviceCalibration) -> Dict[str, Any]:

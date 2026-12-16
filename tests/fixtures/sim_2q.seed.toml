@@ -1,7 +1,5 @@
 # the simulated chip of backend_config.simq2.toml as tergite-tuner calibrated it, from chip_calib_device_config.toml's
 # guesses, by the backend's recalibration
-# but for its CZ's phase corrections, negated: the tuner found them on a chip that turned a clock's phase
-# shift the wrong way
 [calibration_config]
 [[calibration_config.qubit]]
 frequency = 4511547687.884613
@@ -50,8 +48,8 @@ frequency = 3910600000.0
 cz_pulse_amplitude = 0.5
 cz_pulse_dc_bias = 0.0
 cz_pulse_duration_constant = 3e-7
-control_rz_lambda = -2.45230316832328
-target_rz_lambda = -0.5669318155736304
+control_rz_lambda = 2.45230316832328
+target_rz_lambda = 0.5669318155736304
 pulse_type = "wacqt_cz"
 id = 0.0
 full_name = "q12_q13"

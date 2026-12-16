@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import Dict, Hashable, List, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
+from qblox_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfig
 from qblox_scheduler.enums import BinMode
 from qblox_scheduler.helpers.generate_acq_channels_data import (
     AcquisitionIndices,
@@ -39,6 +40,7 @@ from qblox_scheduler.helpers.generate_acq_channels_data import (
 from qblox_scheduler.schedules.schedule import TimeableScheduleBase
 
 from libs.device_parameters.dtos import ChipConfig
+from libs.quantum_executor.quantify.device import get_default_phase_direction
 from utils.exc import UnsupportedCircuitError
 
 from .coupler import DOWNCONVERSION_FREQUENCY, PAIR_STATES, Coupler
@@ -93,6 +95,7 @@ class SimulatedChip:
         chip: ChipConfig,
         rng: Optional[np.random.Generator] = None,
         should_follow_currents: bool = False,
+        hardware_config: Optional[QbloxHardwareCompilationConfig] = None,
     ) -> None:
         """
         Args:
@@ -101,6 +104,8 @@ class SimulatedChip:
             should_follow_currents: whether the DC currents set on its SPI rack move its
                 couplers' flux; without a rack, each sits at its flux offset, as at a
                 current set and watched by hand
+            hardware_config: the device's hardware config, whose LOs say where a phase
+                shift moves the carriers of the transmons that the chip does not say it of
         """
         self.chip = chip
         self.should_follow_currents = should_follow_currents
@@ -109,6 +114,15 @@ class SimulatedChip:
         self._couplers = _get_couplers(chip, self._currents)
         self._transmons = _get_transmons(chip, self._couplers)
         self._responses: Dict[Hashable, np.ndarray] = {}
+        self._behind_elements = {
+            name
+            for name, qubit in chip.qubits.items()
+            if (
+                qubit.phase_direction
+                or get_default_phase_direction(name, qubit.frequency, hardware_config)
+            )
+            == "behind"
+        }
 
     def set_current(self, coupler: str, current: float) -> None:
         """Sets the DC current of a coupler's SPI rack DAC, which moves its flux, and
@@ -145,7 +159,7 @@ class SimulatedChip:
                 resets, after what else plays on it
         """
         timeline = get_timeline(compiled)
-        clocks = Clocks(timeline)
+        clocks = Clocks(timeline, self._behind_elements)
         readouts: Dict[Acquisition, _Readout] = {}
         is_coupled = self.chip.should_simulate_static_zz
         for elements in _get_groups(timeline, self._couplers, is_coupled):

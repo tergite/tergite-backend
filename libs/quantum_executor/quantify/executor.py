@@ -33,6 +33,7 @@ import toml
 import xarray as xr
 from qblox_scheduler.analysis.data_handling import OutputDirectoryManager
 from qblox_scheduler.backends.graph_compilation import SerialCompiler
+from qblox_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfig
 from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
 from qblox_scheduler.instrument_coordinator import InstrumentCoordinator
 from qblox_scheduler.instrument_coordinator.components.qblox import ClusterComponent
@@ -135,7 +136,9 @@ class QuantifyExecutor(QuantumExecutor):
         OutputDirectoryManager.set_datadir(data_dir)
         super().__init__(data_dir=data_dir, backend_config=backend_config)
         self._experiment_delay = self.quantify_metadata.experiment_delay
-        self._chip = _get_simulated_chip(backend_config, self.quantify_metadata)
+        self._chip = _get_simulated_chip(
+            backend_config, self.quantify_metadata, self.quantify_config
+        )
 
         self.coordinator_name = f"{self.device_name}_executor"
         # keyed by the metadata the clusters come from, and whether a simulated chip is
@@ -407,11 +410,14 @@ def _get_dummy_modules(
 
 
 def _get_simulated_chip(
-    backend_config: BackendConfig, metadata: QuantifyMetadata
+    backend_config: BackendConfig,
+    metadata: QuantifyMetadata,
+    hardware_config: QbloxHardwareCompilationConfig,
 ) -> Optional[SimulatedChip]:
     """Gets the simulated chip of the backend config's simulator section, behind the
     metadata's dummy instruments, following the DC currents set on its SPI rack if it
-    lists one; none for a device on clusters
+    lists one, its qubits' phase directions by the LOs of the hardware config unless the
+    chip says; none for a device on clusters
 
     Raises:
         ValueError: a simulated chip plays behind dummy instruments, but {name} is not one
@@ -428,7 +434,9 @@ def _get_simulated_chip(
     # another simulated device, starve one another on the chip's small matrices
     threadpool_limits(limits=1)
     return SimulatedChip(
-        simulator.chip, should_follow_currents=metadata.get_spi_rack() is not None
+        simulator.chip,
+        should_follow_currents=metadata.get_spi_rack() is not None,
+        hardware_config=hardware_config,
     )
 
 

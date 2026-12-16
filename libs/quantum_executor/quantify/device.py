@@ -49,6 +49,7 @@ from libs.device_parameters import BackendConfig, DeviceCalibration
 from libs.device_parameters.dtos import (
     CalibrationValue,
     CouplerCalibration,
+    PhaseDirection,
     QubitCalibration,
     ResonatorCalibration,
 )
@@ -390,36 +391,68 @@ def get_edge_names(device: QuantumDevice) -> List[str]:
     return list(device.edges)
 
 
-def get_mirrored_elements(
-    device: QuantumDevice, hardware_config: Optional[QbloxHardwareCompilationConfig]
+def get_ahead_elements(
+    device: QuantumDevice,
+    hardware_config: Optional[QbloxHardwareCompilationConfig],
+    phase_directions: Mapping[str, PhaseDirection],
 ) -> Set[str]:
-    """Gets the transmons whose drive's local oscillator sits below their frequency, on
-    which the clusters turn a phase the other way, so that a gate's or a cal block's phase
-    is negated to turn as on the others
+    """Gets the transmons whose drive's carrier a positive phase shift moves ahead, not
+    behind as qblox-scheduler's `Rz` takes it to, so that a virtual Z on them is a negative
+    shift
 
     Args:
-        device: the quantum device, with its calibrated transmons
+        device: the quantum device, with its transmons' frequencies
+        hardware_config: the hardware config of the clusters, whose LOs tell of the
+            transmons that phase_directions does not; none for no clusters
+        phase_directions: the backend config's, by qubit id
+
+    Returns:
+        the names of the transmons
+    """
+    configured = {
+        get_element_name(int(qubit_id.lstrip("q"))): direction
+        for qubit_id, direction in phase_directions.items()
+    }
+    return {
+        name
+        for name, element in device.elements.items()
+        if (
+            configured.get(name)
+            or get_default_phase_direction(
+                name, element.clock_freqs.f01, hardware_config
+            )
+        )
+        == "ahead"
+    }
+
+
+def get_default_phase_direction(
+    name: str,
+    frequency: Optional[float],
+    hardware_config: Optional[QbloxHardwareCompilationConfig],
+) -> PhaseDirection:
+    """Gets where a positive phase shift moves a transmon's carrier, as was found on
+    hardware: ahead if its drive's local oscillator sits below its frequency, else behind
+
+    Args:
+        name: the transmon's name
+        frequency: its frequency, in hertz
         hardware_config: the hardware config of the clusters; none for no clusters
 
     Returns:
-        the names of the transmons; none without a hardware config
+        the direction; behind if the config or the frequency does not say
     """
-    if hardware_config is None:
-        return set()
+    if hardware_config is None or frequency is None or math.isnan(frequency):
+        return "behind"
     modulations = hardware_config.hardware_options.modulation_frequencies or {}
-    mirrored = set()
-    for name, element in device.elements.items():
-        frequency = element.clock_freqs.f01
-        modulation = modulations.get(f"{name}:mw-{name}.01")
-        if modulation is None or frequency is None or math.isnan(frequency):
-            continue
-        if modulation.lo_freq is not None:
-            is_lo_below = modulation.lo_freq < frequency
-        else:
-            is_lo_below = (modulation.interm_freq or 0.0) > 0
-        if is_lo_below:
-            mirrored.add(name)
-    return mirrored
+    modulation = modulations.get(f"{name}:mw-{name}.01")
+    if modulation is None:
+        return "behind"
+    if modulation.lo_freq is not None:
+        is_lo_below = modulation.lo_freq < frequency
+    else:
+        is_lo_below = (modulation.interm_freq or 0.0) > 0
+    return "ahead" if is_lo_below else "behind"
 
 
 def _set_transmon(
