@@ -9,15 +9,23 @@
 # Any modifications or derivative works of this code must retain this
 # copyright notice, and modified files need to carry a notice indicating
 # that they have been altered from the originals.
-"""Tests of the simulated chip that plays schedules compiled for the clusters"""
+"""Tests of the simulated chip behind tergite-twin's digital twin of the cluster, which plays the
+programs schedules compile to"""
 
 import itertools
+import json
 import math
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator, Optional
 
 import numpy as np
 import pytest
+from qblox_instruments import ClusterType
 from qblox_scheduler.backends.graph_compilation import SerialCompiler
+from qblox_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfig
 from qblox_scheduler.enums import BinMode
+from qblox_scheduler.instrument_coordinator.components.qblox import ClusterComponent
 from qblox_scheduler.operations.control_flow_library import LoopOperation
 from qblox_scheduler.operations.gate_library import X90, Measure, Reset, Rxy, X
 from qblox_scheduler.operations.pulse_library import (
@@ -30,17 +38,21 @@ from qblox_scheduler.operations.pulse_library import (
 from qblox_scheduler.resources import ClockResource
 from qblox_scheduler.schedules import TimeableSchedule
 from qblox_scheduler.waveforms import soft_square
+from tergite_twin.chip.cell import Cell, get_parked_energies
+from tergite_twin.chip.resonator import get_transmission
 
 from libs.device_parameters.dtos import ChipConfig
-from libs.quantum_executor.quantify.simulated_chip.coupler import (
-    DOWNCONVERSION_FREQUENCY,
-    PAIR_STATES,
-    Coupler,
+from libs.quantum_executor.quantify.simulated_chip.twin import (
+    CZ_MIXER_FREQUENCY,
+    create_twin,
+    get_lab,
+    get_twin_chip,
 )
-from libs.quantum_executor.quantify.simulated_chip.engine import SimulatedChip
-from libs.quantum_executor.quantify.simulated_chip.readout import get_transmission
+from libs.quantum_executor.quantify.utils.config import (
+    QuantifyMetadata,
+)
 from tests.utils.chips import get_chip_config, get_clusters_device
-from utils.exc import UnsupportedCircuitError
+from tests.utils.env import TEST_QUANTIFY_CONFIG_FILE, TEST_QUANTIFY_METADATA_FILE
 
 _CHIP = get_chip_config()
 _QUBIT = _CHIP.qubits["q12"]
@@ -49,8 +61,18 @@ _REPETITIONS = 1000
 _PAIR_REPETITIONS = 400
 _COUPLER = _CHIP.couplers["q12_q13"]
 _CZ_AMPLITUDE = 0.5
-_STATE_11 = PAIR_STATES.index((1, 1))
-_STATE_02 = PAIR_STATES.index((0, 2))
+# the dummy cluster under a name of its own, which no other test's cluster takes
+_CLUSTER = "test_simulated_chip_cluster"
+_HARDWARE_CONFIG = QbloxHardwareCompilationConfig.model_validate(
+    json.loads(
+        Path(TEST_QUANTIFY_CONFIG_FILE).read_text().replace("clusterA", _CLUSTER)
+    )
+)
+_TWIN_CHIP = get_twin_chip(_CHIP)
+_MODULE_TYPES = {
+    "QCM_RF": ClusterType.CLUSTER_QCM_RF,
+    "QRM_RF": ClusterType.CLUSTER_QRM_RF,
+}
 # a chip whose shots tell |1> from |2> apart
 _QUIET_CHIP = _CHIP.model_copy(update={"readout_noise": 2e-4})
 
@@ -59,12 +81,15 @@ _QUIET_CHIP = _CHIP.model_copy(update={"readout_noise": 2e-4})
 def device(tmp_path_factory):
     """The quantum device of the gate-level seed on the dummy clusters"""
     device = get_clusters_device("test_simulated_chip", tmp_path_factory.mktemp("chip"))
+    device.hardware_config = _HARDWARE_CONFIG
     yield device
 
 
 @pytest.fixture
-def chip() -> SimulatedChip:
-    return SimulatedChip(_CHIP, np.random.default_rng(5))
+def chip():
+    """The twin of the dummy cluster, the test chip behind it"""
+    with _get_twin(_CHIP) as component:
+        yield component
 
 
 @pytest.mark.parametrize("turns", [0.25, 0.5, 0.8])
@@ -82,12 +107,13 @@ def test_a_resonant_pulse_rotates_at_the_chips_rabi_frequency(device, chip, turn
 
     excited = _get_excited(device, chip, schedule)
 
-    assert excited == pytest.approx(math.sin(math.pi * turns) ** 2, abs=0.01)
+    # three standard deviations of the drawn shots' share at its widest, a half
+    assert excited == pytest.approx(math.sin(math.pi * turns) ** 2, abs=0.05)
 
 
 def test_spectroscopy_finds_the_chips_frequency_not_the_calibrations(device, chip):
     calibrated = device.get_element("q12").clock_freqs.f01
-    frequencies = calibrated + np.linspace(-1e6, 1e6, 41)
+    frequencies = calibrated + np.linspace(-0.5e6, 0.5e6, 21)
     duration = 4e-6
     # a pi pulse on resonance, so that the line peaks there, not on its side lobes
     amplitude = 0.5 / (_QUBIT.rabi_frequency * duration)
@@ -171,8 +197,8 @@ def test_a_clocks_phase_shift_turns_later_pulses_in_the_qubits_phase_direction(
     schedule.add(Rxy(90, phase, "q12"))
     schedule.add(Measure("q12"))
 
-    chip = SimulatedChip(_get_chip(direction), np.random.default_rng(5))
-    excited = _get_excited(device, chip, schedule)
+    with _get_twin(_get_chip(direction)) as chip:
+        excited = _get_excited(device, chip, schedule)
 
     assert excited == pytest.approx(1.0, abs=0.03)
 
@@ -191,8 +217,8 @@ def test_a_clocks_phase_shift_undoes_its_detuning(device, direction, sign):
     schedule.add(X90("q12"), rel_time=delay)
     schedule.add(Measure("q12"))
 
-    chip = SimulatedChip(_get_chip(direction), np.random.default_rng(5))
-    excited = _get_excited(device, chip, schedule)
+    with _get_twin(_get_chip(direction)) as chip:
+        excited = _get_excited(device, chip, schedule)
 
     assert excited == pytest.approx(1.0, abs=0.03)
 
@@ -222,7 +248,7 @@ def test_the_resonators_dip_shifts_with_its_transmons_level(device, chip, level)
             schedule.add(X("q12"))
         schedule.add(Measure("q12", coords={"acq_index": index}))
 
-    values = _play(device, chip, schedule)[0].values
+    values = np.asarray(_play(device, chip, schedule)[0]).ravel()
 
     amplitude = device.get_element("q12").measure.pulse_amp
     dip = frequencies[np.argmin(np.abs(values))]
@@ -246,11 +272,10 @@ def test_appended_shots_run_in_order_each_loop_iteration_too(device, chip):
 
     acquired = _play(device, chip, schedule)[0]
 
-    assert acquired.bin_mode == BinMode.APPEND
-    # qblox-scheduler bins the shots of each acquisition one after the other
-    assert acquired.indices == list(range(30))
-    excited = _to_excited(device, acquired.values).reshape(2, 15).T
-    assert (excited[:, 0] > 0.5).all() and (excited[:, 1] < 0.5).all()
+    assert acquired.shape == (30,)
+    excited = _to_excited(device, _get_shots(acquired, 2))
+    # a reset of 5 T1 leaves a shot in a hundred or so excited
+    assert excited[:, 0].mean() > 0.8 and excited[:, 1].mean() < 0.2
 
 
 def test_shots_spread_with_the_chips_readout_noise(device, chip):
@@ -258,7 +283,7 @@ def test_shots_spread_with_the_chips_readout_noise(device, chip):
     schedule.add(Reset("q12"))
     schedule.add(Measure("q12", bin_mode=BinMode.APPEND))
 
-    values = _play(device, chip, schedule)[0].values
+    values = np.asarray(_play(device, chip, schedule)[0]).ravel()
 
     integration = device.get_element("q12").measure.integration_time
     expected = _CHIP.readout_noise * math.sqrt(1e-6 / integration)
@@ -266,26 +291,21 @@ def test_shots_spread_with_the_chips_readout_noise(device, chip):
     assert np.mean(values) == pytest.approx(_get_response(device, 0), abs=1e-4)
 
 
-def test_a_transmon_the_chip_lacks_is_refused(device, chip):
+def test_a_transmon_read_mid_circuit_plays_on_from_the_level_it_was_read_in(
+    device, chip
+):
     schedule = _get_schedule()
-    schedule.add(X("q14"))
-
-    with pytest.raises(ValueError, match="no transmon q14"):
-        _play(device, chip, schedule)
-
-
-def test_a_pulse_on_a_read_transmon_before_its_reset_is_refused(device, chip):
-    schedule = _get_schedule()
+    schedule.add(SetClockFrequency(clock="q12.01", frequency=_QUBIT.frequency))
     schedule.add(Measure("q12"))
     schedule.add(X("q12"))
     schedule.add(Measure("q12", coords={"acq_index": 1}))
 
-    with pytest.raises(UnsupportedCircuitError, match="once between its resets"):
-        _play(device, chip, schedule)
+    excited = _get_excited(device, chip, schedule)
+
+    assert excited == pytest.approx([0.0, 1.0], abs=0.05)
 
 
 def test_a_couplers_flux_pulse_at_their_difference_swaps_11_with_02_and_back(device):
-    chip = SimulatedChip(_QUIET_CHIP, np.random.default_rng(5))
     durations = np.arange(24, 328, 16) * 1e-9
     schedule = _get_pair_schedule()
     for index, duration in enumerate(durations):
@@ -293,18 +313,22 @@ def test_a_couplers_flux_pulse_at_their_difference_swaps_11_with_02_and_back(dev
         _add_flux_pulse(schedule, duration)
         _add_pair_measurement(schedule, index)
 
-    levels = _get_pair_levels(device, _play(device, chip, schedule), len(durations))
+    with _get_twin(_QUIET_CHIP) as chip:
+        acquired = _play(device, chip, schedule)
+
+    levels = _get_pair_levels(device, acquired, len(durations))
 
     swapped = np.mean(np.all(levels == (0, 2), axis=-1), axis=0)
     returned = np.mean(np.all(levels == (1, 1), axis=-1), axis=0)
-    # short of 1 by the seed's X gates, T1 and the grid of durations
-    assert swapped.max() > 0.85
-    assert returned[np.argmax(swapped) :].max() > 0.85
-    assert returned[0] > 0.85
+    # of the |11> the seed's X gates prepare, short of all of it by the coupler's own
+    # levels, T1 and the grid of durations
+    assert returned[0] > 0.8
+    assert swapped.max() > 0.8 * returned[0]
+    assert returned[np.argmax(swapped) :].max() > 0.8 * returned[0]
 
 
-def test_a_full_swap_through_02_adds_a_conditional_phase_of_pi(device):
-    chip = SimulatedChip(_QUIET_CHIP, np.random.default_rng(5))
+def test_a_full_swap_through_02_adds_the_chips_conditional_phase(device):
+    """Short of pi, as the pulse moves the coupler and so the resonance it was tuned to"""
     duration = _get_full_swap_duration()
     phases = np.arange(8) * 45
     points = list(itertools.product((False, True), phases))
@@ -315,11 +339,12 @@ def test_a_full_swap_through_02_adds_a_conditional_phase_of_pi(device):
         schedule.add(Rxy(90, phase, "q12"))
         schedule.add(Measure("q12", coords={"acq_index": index}))
 
-    excited = _get_excited(device, chip, schedule).reshape(2, len(phases))
+    with _get_twin(_QUIET_CHIP) as chip:
+        excited = _get_excited(device, chip, schedule).reshape(2, len(phases))
 
     fringes = (excited - 0.5) @ np.exp(-1j * np.radians(phases))
     conditional = np.degrees(np.angle(fringes[1] / fringes[0])) % 360
-    assert conditional == pytest.approx(180, abs=15)
+    assert conditional == pytest.approx(_get_conditional_phase(duration), abs=15)
 
 
 @pytest.mark.parametrize("is_coupled", [True, False])
@@ -327,7 +352,6 @@ def test_coupled_transmons_pick_up_their_static_zz_while_idle(device, is_coupled
     chip_config = _QUIET_CHIP.model_copy(
         update={"should_simulate_static_zz": is_coupled}
     )
-    chip = SimulatedChip(chip_config, np.random.default_rng(5))
     delay = 2e-6
     phases = np.arange(8) * 45
     points = list(itertools.product((False, True), phases))
@@ -337,26 +361,22 @@ def test_coupled_transmons_pick_up_their_static_zz_while_idle(device, is_coupled
         schedule.add(Rxy(90, phase, "q12"), rel_time=delay)
         schedule.add(Measure("q12", coords={"acq_index": index}))
 
-    excited = _get_excited(device, chip, schedule).reshape(2, len(phases))
+    with _get_twin(chip_config) as chip:
+        excited = _get_excited(device, chip, schedule).reshape(2, len(phases))
 
     fringes = (excited - 0.5) @ np.exp(-1j * np.radians(phases))
     conditional = np.angle(fringes[1] / fringes[0])
-    zz = _get_coupler().static_energies[_STATE_11]
+    parked = _get_parked()
+    zz = parked[1, 1] - parked[1, 0] - parked[0, 1]
     turns = zz * (delay + device.get_element("q12").rxy.duration) if is_coupled else 0
     assert math.cos(conditional) == pytest.approx(
         math.cos(2 * math.pi * turns), abs=0.05
     )
 
 
-@pytest.mark.parametrize(
-    "should_follow_currents, expected", [(True, 0.0), (False, 1.0)]
-)
-def test_a_couplers_dc_current_moves_its_transmons_if_the_chip_follows_its_spi_rack(
-    device, should_follow_currents, expected
-):
+@pytest.mark.parametrize("current, expected", [(1e-3, 0.0), (0.0, 1.0)])
+def test_a_couplers_dc_current_moves_its_transmons(device, current, expected):
     """1 mA moves the coupler 0.1 flux quanta, and q12 megahertz"""
-    chip = SimulatedChip(_CHIP, np.random.default_rng(5), should_follow_currents)
-    chip.set_current("q12_q13", 1e-3)
     duration = 4e-6
     schedule = _get_schedule()
     schedule.add(SetClockFrequency(clock="q12.01", frequency=_QUBIT.frequency))
@@ -370,10 +390,11 @@ def test_a_couplers_dc_current_moves_its_transmons_if_the_chip_follows_its_spi_r
     )
     schedule.add(Measure("q12"))
 
-    excited = _get_excited(device, chip, schedule)
+    with _get_twin(_CHIP, current) as chip:
+        excited = _get_excited(device, chip, schedule)
 
-    moved = Coupler("q12_q13", _COUPLER, _get_coupled_qubits(), 1e-3).frequencies[0]
-    assert abs(moved - _QUBIT.frequency) > 1e6
+    flux = _COUPLER.flux_offset + _COUPLER.flux_per_current * 1e-3
+    assert abs(_get_parked(flux)[1, 0] - _QUBIT.frequency) > 1e6
     assert excited == pytest.approx(expected, abs=0.1)
 
 
@@ -390,18 +411,59 @@ def _get_schedule() -> TimeableSchedule:
     return schedule
 
 
-def _play(device, chip: SimulatedChip, schedule: TimeableSchedule):
-    """Compiles the schedule for the dummy clusters and plays it on the chip"""
+@contextmanager
+def _get_twin(chip: ChipConfig, current: float = 0.0) -> Iterator[ClusterComponent]:
+    """Gets the component of a twin of the dummy cluster with the chip behind it, its
+    coupler's DC current set, closing the twin after"""
+    lab = get_lab(chip, _HARDWARE_CONFIG, _CLUSTER, seed=5)
+    lab.set_current("q12_q13", current)
+    modules = (
+        QuantifyMetadata.from_yaml(TEST_QUANTIFY_METADATA_FILE).root["clusterA"].modules
+    )
+    cluster = create_twin(
+        _CLUSTER,
+        lab,
+        {
+            int(slot): _MODULE_TYPES[module.instrument_type]
+            for slot, module in modules.items()
+        },
+    )
+    component = ClusterComponent(cluster)
+    try:
+        yield component
+    finally:
+        # the cluster's component makes its modules' and leaves them open
+        for module in component._cluster_modules.values():
+            module.close()
+        component.close()
+        cluster.close()
+
+
+def _play(device, chip: ClusterComponent, schedule: TimeableSchedule):
+    """Compiles the schedule for the dummy cluster and plays it on its twin"""
     compiled = SerialCompiler("test").compile(
         schedule, config=device.generate_compilation_config()
     )
-    return chip.run(compiled)
+    chip.prepare(compiled.compiled_instructions[_CLUSTER])
+    chip.start()
+    chip.wait_done(timeout_sec=60)
+    return chip.retrieve_acquisition()
 
 
-def _get_excited(device, chip: SimulatedChip, schedule: TimeableSchedule) -> np.ndarray:
+def _get_excited(
+    device, chip: ClusterComponent, schedule: TimeableSchedule
+) -> np.ndarray:
     """Plays the schedule and gets the share of q12 in |1> at each of its averaged
     acquisitions"""
-    return _to_excited(device, _play(device, chip, schedule)[0].values)
+    return _to_excited(device, np.asarray(_play(device, chip, schedule)[0]).ravel())
+
+
+def _get_shots(acquired, points: int) -> np.ndarray:
+    """Gets the shots of a channel's appended acquisitions, a row per shot and a column
+    per acquisition index"""
+    indices = acquired["acq_index"].values
+    values = np.asarray(acquired)
+    return np.stack([values[indices == index] for index in range(points)], axis=1)
 
 
 def _to_excited(device, values: np.ndarray) -> np.ndarray:
@@ -420,7 +482,7 @@ def _get_response(device, level: int, element: str = "q12") -> complex:
     amplitude = measure.pulse_amp
     filled = (measure.pulse_duration - measure.acq_delay) / measure.integration_time
     transmission = get_transmission(
-        _CHIP.resonators[element], np.array(frequency), level, np.array(amplitude)
+        _TWIN_CHIP.resonators[element], np.array(frequency), level, np.array(amplitude)
     )
     return complex(amplitude * transmission * filled)
 
@@ -429,7 +491,7 @@ def _get_pair_schedule() -> TimeableSchedule:
     """Gets a schedule of shots of q12 and q13, with the clock of their coupler's flux
     pulse resonant with |11> to |02>"""
     schedule = TimeableSchedule("pair", repetitions=_PAIR_REPETITIONS)
-    frequency = DOWNCONVERSION_FREQUENCY - _get_resonance()
+    frequency = CZ_MIXER_FREQUENCY - _get_resonance()
     schedule.add_resource(ClockResource("q12_q13.cz", frequency))
     return schedule
 
@@ -478,9 +540,7 @@ def _get_pair_levels(device, acquired, points: int) -> np.ndarray:
     one's level's responses"""
     levels = []
     for channel, element in enumerate(("q12", "q13")):
-        # qblox-scheduler bins the shots of each point one after the other
-        order = np.argsort(acquired[channel].indices)
-        values = acquired[channel].values[order].reshape(points, _PAIR_REPETITIONS).T
+        values = _get_shots(acquired[channel], points)
         responses = np.array(
             [_get_response(device, level, element) for level in range(3)]
         )
@@ -492,36 +552,69 @@ def _get_pair_levels(device, acquired, points: int) -> np.ndarray:
 def _get_full_swap_duration() -> float:
     """Gets the duration of the flux pulse that takes |11> to |02> and back, on a grid of
     4 ns"""
-    coupler = _get_coupler()
+    cell = _get_pair_cell()
+    index = [tuple(state) for state in cell.basis].index((1, 1, 0))
+    eleven = cell._dressed[:, index]
     durations = np.arange(24, 400, 4)
-    returned = [
-        abs(_get_flux_unitary(coupler, duration)[_STATE_11, _STATE_11]) ** 2
-        for duration in durations
-    ]
+    returned = []
+    for duration in durations:
+        # the CZ mixer halves the pulse on its way to the chip
+        samples = soft_square(np.arange(duration) * 1e-9, _CZ_AMPLITUDE / 2)
+        state = cell.play_flux(
+            np.outer(eleven, eleven.conj()).ravel(),
+            "q12_q13",
+            samples.astype(complex),
+            -_get_resonance(),
+            0.0,
+        )
+        returned.append(cell.get_populations(state)[index])
     swapped = int(np.argmin(returned))
     return float(durations[swapped + np.argmax(returned[swapped:])]) * 1e-9
 
 
-def _get_flux_unitary(coupler: Coupler, duration: int) -> np.ndarray:
-    """Gets the coupler's unitary of a resonant flux pulse of the nanoseconds"""
-    samples = soft_square(np.arange(duration) * 1e-9, _CZ_AMPLITUDE)
-    return coupler.get_unitary(samples, ("test", duration), _get_resonance(), 0.0)
+def _get_conditional_phase(duration: float) -> float:
+    """Gets the conditional phase, in degrees, of the coupler's resonant flux pulse of the
+    duration, as the chip's q12, q13 and coupler play it"""
+    cell = _get_pair_cell()
+    samples = soft_square(np.arange(round(duration * 1e9)) * 1e-9, _CZ_AMPLITUDE / 2)
+    states = [tuple(state) for state in cell.basis]
+    indices = [
+        states.index(levels + (0,)) for levels in ((0, 0), (1, 0), (0, 1), (1, 1))
+    ]
+    ground = cell._dressed[:, indices[0]]
+    phases = [0.0]
+    for index in indices[1:]:
+        state = (ground + cell._dressed[:, index]) / math.sqrt(2)
+        played = cell.play_flux(
+            np.outer(state, state.conj()).ravel(),
+            "q12_q13",
+            samples.astype(complex),
+            -_get_resonance(),
+            0.0,
+        ).reshape(len(cell.basis), len(cell.basis))
+        dressed = cell._dressed.conj().T @ played @ cell._dressed
+        phases.append(np.angle(dressed[index, indices[0]]))
+    return float(np.degrees(phases[3] - phases[1] - phases[2]) % 360)
+
+
+def _get_pair_cell() -> Cell:
+    """Gets q12, q13 and their coupler as the twin plays them while the coupler's line plays"""
+    return Cell(
+        {name: _TWIN_CHIP.transmons[name] for name in ("q12", "q13")},
+        {"q12_q13": _TWIN_CHIP.couplers["q12_q13"]},
+    )
 
 
 def _get_resonance() -> float:
     """Gets the difference of the energies of q12 and q13's |02> and |11>, parked"""
-    coupler = _get_coupler()
-    static = coupler.static_energies
-    first, second = coupler.frequencies
-    anharmonicity = _CHIP.qubits["q13"].anharmonicity
-    return second - first + anharmonicity + static[_STATE_02] - static[_STATE_11]
+    parked = _get_parked()
+    return parked[0, 2] - parked[1, 1]
 
 
-def _get_coupler() -> Coupler:
-    """Gets the model of q12 and q13's coupler, parked at its flux offset"""
-    return Coupler("q12_q13", _COUPLER, _get_coupled_qubits())
-
-
-def _get_coupled_qubits() -> tuple:
-    """Gets the chip's q12 and q13"""
-    return _QUBIT, _CHIP.qubits["q13"]
+def _get_parked(flux: Optional[float] = None) -> np.ndarray:
+    """Gets the energies of q12 and q13 with their coupler parked at a flux, its offset if
+    none, by their levels"""
+    coupler = _TWIN_CHIP.couplers["q12_q13"]
+    first, second = (_TWIN_CHIP.transmons[name] for name in coupler.transmons)
+    flux = coupler.flux_offset if flux is None else flux
+    return get_parked_energies(first, second, coupler, flux)

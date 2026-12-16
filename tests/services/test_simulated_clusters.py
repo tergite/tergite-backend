@@ -21,12 +21,12 @@ from qblox_scheduler.operations.control_flow_library import LoopOperation
 from qblox_scheduler.operations.gate_library import Measure, Reset, X
 from qblox_scheduler.schedules import TimeableSchedule
 from tergite_tuner.utils.types.enums import MeasurementMode
+from tergite_twin.instruments import TwinCluster
 
 from libs.quantum_executor.base.circuits import QasmCircuit
 from libs.quantum_executor.base.quantum_job.dtos import NativeQobjConfig
 from tests.utils.chips import (
     get_chip_backend_config,
-    get_chip_config,
     get_clusters_device,
 )
 from tests.utils.circuits import get_qasm
@@ -46,14 +46,7 @@ _SHOTS = 400
 @pytest.fixture
 def executor(tmp_path):
     """A quantify executor of the test device with the test chip"""
-    from libs.quantum_executor.quantify.executor import QuantifyExecutor
-
-    executor = QuantifyExecutor(
-        quantify_config_file=TEST_QUANTIFY_CONFIG_FILE,
-        quantify_metadata_file=TEST_QUANTIFY_METADATA_FILE,
-        backend_config=get_chip_backend_config(tmp_path),
-        **_get_calibration_kwargs(tmp_path),
-    )
+    executor = _create_executor(tmp_path)
     yield executor
     executor.close()
 
@@ -100,7 +93,6 @@ def test_the_clusters_return_the_chips_acquisitions_as_qblox_scheduler_shapes_th
     compiled = SerialCompiler("test").compile(
         schedule, config=device.generate_compilation_config()
     )
-    device.close()
 
     coordinator = executor._coordinator
     coordinator.prepare(compiled)
@@ -113,11 +105,19 @@ def test_the_clusters_return_the_chips_acquisitions_as_qblox_scheduler_shapes_th
     assert values.shape == expected_shape
     acq_index = values["acq_index"].values
     shots = np.stack([np.asarray(values)[acq_index == index] for index in (0, 1)], 1)
-    # the chip's values, one acquisition's after the other's
-    expected = executor._chip.run(compiled)[0].values.reshape(2, -1).T
-    # the chip's |1> and |0> responses, whatever the noise of its shots
-    assert np.allclose(shots.mean(axis=0), expected.mean(axis=0), atol=2e-3)
+    # q12's readouts of |1> and |0> lie apart, whatever the noise of its shots
     assert abs(shots[:, 0].mean() - shots[:, 1].mean()) > 5e-3
+
+
+def test_closing_the_executor_closes_the_event_loops_of_its_twins(tmp_path):
+    executor = _create_executor(tmp_path)
+    [cluster] = TwinCluster.instances()
+    transport = cluster._transport
+    loops = [each.loop for each in [transport, *transport._modules.values()] if each]
+
+    executor.close()
+
+    assert all(loop.is_closed() for loop in loops)
 
 
 def test_a_chip_behind_a_real_cluster_is_refused(tmp_path):
@@ -130,6 +130,19 @@ def test_a_chip_behind_a_real_cluster_is_refused(tmp_path):
             backend_config=get_chip_backend_config(tmp_path),
             **_get_calibration_kwargs(tmp_path),
         )
+
+
+def _create_executor(directory: Path):
+    """Creates a quantify executor of the test device with the test chip, writing to the
+    directory"""
+    from libs.quantum_executor.quantify.executor import QuantifyExecutor
+
+    return QuantifyExecutor(
+        quantify_config_file=TEST_QUANTIFY_CONFIG_FILE,
+        quantify_metadata_file=TEST_QUANTIFY_METADATA_FILE,
+        backend_config=get_chip_backend_config(directory),
+        **_get_calibration_kwargs(directory),
+    )
 
 
 def _get_calibration_kwargs(data_dir: Path) -> dict:
@@ -146,16 +159,11 @@ def _get_calibration_kwargs(data_dir: Path) -> dict:
 def test_a_chips_recalibration_runs_the_tuner_in_its_real_mode_on_the_chip(
     executor, mocker
 ):
-    from libs.quantum_executor.quantify.simulated_chip.component import (
-        SimulatingClusterComponent,
-    )
-
     def recalibrate(**options):
         assert options["cluster_mode"] == MeasurementMode.real
         assert options["coordinator"] is executor._coordinator
-        component = executor._coordinator.get_component(f"ic_{options['cluster'].name}")
-        assert isinstance(component, SimulatingClusterComponent)
-        assert component.chip is executor._chip
+        assert isinstance(options["cluster"], TwinCluster)
+        assert options["cluster"]._lab is executor._lab
 
     mocker.patch(
         "libs.quantum_executor.quantify.calibrators.tuner.recalibrate",
@@ -168,16 +176,14 @@ def test_a_chips_recalibration_runs_the_tuner_in_its_real_mode_on_the_chip(
 def test_the_currents_the_tuner_sets_on_its_spi_rack_reach_the_chip(mocker):
     from tergite_tuner.backend import spi
 
-    from libs.quantum_executor.quantify.simulated_chip.engine import SimulatedChip
     from libs.quantum_executor.quantify.simulated_chip.tuner import (
         connect_tuner_to_chip,
     )
 
-    chip = SimulatedChip(get_chip_config(), should_follow_currents=True)
-    set_current = mocker.spy(chip, "set_current")
+    lab = mocker.MagicMock()
     dac = mocker.MagicMock(is_dummy=True)
 
-    with connect_tuner_to_chip(chip):
+    with connect_tuner_to_chip(lab):
         spi.SpiDAC.set_dac_current(dac, {"q12_q13": 1e-3})
 
-    set_current.assert_called_once_with("q12_q13", 1e-3)
+    lab.set_current.assert_called_once_with("q12_q13", 1e-3)

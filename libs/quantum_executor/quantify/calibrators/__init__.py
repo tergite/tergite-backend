@@ -22,10 +22,10 @@ from typing import Any, Literal, Mapping, Optional
 from qblox_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfig
 from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
 from qblox_scheduler.instrument_coordinator import InstrumentCoordinator
+from tergite_twin.lab import Lab
 
 from libs.device_parameters import BackendConfig, DeviceCalibration
 from libs.quantum_executor.quantify.device import DeviceElements
-from libs.quantum_executor.quantify.simulated_chip.engine import SimulatedChip
 from libs.quantum_executor.quantify.utils.config import (
     InstrumentConfig,
     QuantifyMetadata,
@@ -75,7 +75,7 @@ class CalibrationHardware:
         quantum_device: the quantum device the executor compiles jobs against, whose
             transmons and edges, of the calibrator's classes, the calibrator calibrates
         data_dir: the executor's data folder
-        chip: the simulated chip behind the dummy cluster, if any
+        lab: the lab of the simulated chip the cluster plays on, if any
     """
 
     backend_config: BackendConfig
@@ -86,7 +86,7 @@ class CalibrationHardware:
     hardware_config: QbloxHardwareCompilationConfig
     quantum_device: QuantumDevice
     data_dir: Path
-    chip: Optional[SimulatedChip]
+    lab: Optional[Lab]
 
 
 class Calibrator(ABC):

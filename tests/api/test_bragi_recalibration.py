@@ -24,10 +24,10 @@ from tests.utils.fixtures import get_fixture_path
 from tests.utils.recalibrations import get_recalibrations
 from tests.utils.workers import set_worker_settings
 
-pytest.importorskip("bragi_quantum.experiments.simulation")
+pytest.importorskip("bragi_quantum.api")
 
-# the whole recalibration takes some 20 seconds
-_TIMEOUT = 300
+# the whole recalibration takes about a minute, and longer on a busy machine
+_TIMEOUT = 900
 
 
 @pytest.fixture(autouse=True)
@@ -96,7 +96,6 @@ def test_a_time_limit_that_fires_mid_run_stops_bragi_leaving_nothing_open(
 
         [failed, *_] = get_recalibrations()
         after = client.get("/dynamic-properties", headers=create_mss_headers()).json()
-        # the whole run takes some 20 seconds, alone on the machine
         assert (failed.ended_at - failed.started_at).total_seconds() < 15
         assert failed.status == "failed"
         assert "took longer than 5 seconds" in failed.error

@@ -135,7 +135,7 @@ TUNER_ELEMENTS = DeviceElements(transmon=ExtendedTransmon, edge=TunerCouplerEdge
 class TunerCalibrator(Calibrator):
     """Recalibrates the device with tergite-tuner, from its configs, on the executor's own
     cluster, coordinator and quantum device; a simulated chip as the tuner would real
-    hardware, in its real cluster mode, its cluster a dummy the chip is behind"""
+    hardware, in its real cluster mode, its cluster the twin that plays on the chip"""
 
     elements = TUNER_ELEMENTS
 
@@ -162,12 +162,17 @@ class TunerCalibrator(Calibrator):
         Returns:
             the new calibration
         """
-        is_real = hardware.chip is not None or not hardware.cluster_config.is_dummy
+        is_real = hardware.lab is not None or not hardware.cluster_config.is_dummy
         cluster_mode = MeasurementMode.real if is_real else MeasurementMode.dummy
         logging.info(f"recalibrating {hardware.cluster_name} in {cluster_mode} mode...")
+        # without an SPI rack, each coupler sits at its flux offset, as at a current set
+        # and watched by hand
+        is_following = (
+            hardware.lab is not None and hardware.metadata.get_spi_rack() is not None
+        )
         chip_connection = (
-            connect_tuner_to_chip(hardware.chip)
-            if hardware.chip is not None
+            connect_tuner_to_chip(hardware.lab)
+            if is_following
             else contextlib.nullcontext()
         )
         device_config = hardware.backend_config.device_config

@@ -42,17 +42,32 @@ tests:
       - .cache/uv
       - .venv
 
+# the recalibration on tergite-tuner's own sweeps, in full, which takes some 25 minutes
+full-recalibration:
+  stage: tests
+  <<: *setup_venv
+  timeout: 3h
+  variables:
+    UV_CACHE_DIR: "$CI_PROJECT_DIR/.cache/uv"
+  script:
+    - uv sync --dev --extra tuner
+    - source .venv/bin/activate
+    - pytest tests -m full_recalibration --full-recalibration
+  when: manual
+
 # A device that recalibrates with bragi-quantum, which it installs without tergite-tuner: its
-# recalibration on bragi's simulated chip, through the backend's own, and the config mapping
+# recalibration on the device's simulated chip, and the config mapping
 bragi-tests:
   stage: tests
   <<: *setup_venv
   variables:
     UV_CACHE_DIR: "$CI_PROJECT_DIR/.cache/uv"
   script:
+    # bragi-quantum is a private project of this GitLab, which lets this one's job token read it
+    - git config --global url."https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/".insteadOf "ssh://git@${CI_SERVER_HOST}/"
     - uv sync --dev --extra bragi
     - source .venv/bin/activate
-    - pytest tests/api/test_bragi_recalibration.py tests/services/test_bragi_calibrator.py tests/services/test_device_elements.py
+    - pytest tests/api/test_bragi_recalibration.py tests/services/test_bragi_calibrator.py tests/services/test_bragi_chip_calibration.py tests/services/test_device_elements.py
   cache:
     key: "uv-cache-bragi-$CI_COMMIT_REF_SLUG"
     paths:

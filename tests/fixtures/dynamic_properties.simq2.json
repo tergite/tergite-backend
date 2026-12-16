@@ -6,14 +6,14 @@
       "t1_decoherence": null,
       "t2_decoherence": null,
       "frequency": {
-        "value": 4511547687.884613,
+        "value": 4511548361.397687,
         "unit": "Hz",
         "date": "NOW-PLACEHOLDER"
       },
       "anharmonicity": null,
       "readout_assignment_error": null,
       "pi_pulse_amplitude": {
-        "value": 0.3530153897250206,
+        "value": 0.3531511121332292,
         "unit": "",
         "date": "NOW-PLACEHOLDER"
       },
@@ -49,14 +49,14 @@
       "t1_decoherence": null,
       "t2_decoherence": null,
       "frequency": {
-        "value": 5200247160.6827345,
+        "value": 5200247767.70104,
         "unit": "Hz",
         "date": "NOW-PLACEHOLDER"
       },
       "anharmonicity": null,
       "readout_assignment_error": null,
       "pi_pulse_amplitude": {
-        "value": 0.36043346221354916,
+        "value": 0.3605425347453565,
         "unit": "",
         "date": "NOW-PLACEHOLDER"
       },
@@ -66,7 +66,7 @@
         "date": "NOW-PLACEHOLDER"
       },
       "pi_pulse_motzoi": {
-        "value": -0.11794871794871797,
+        "value": -0.10512820512820514,
         "unit": "",
         "date": "NOW-PLACEHOLDER"
       },
@@ -102,12 +102,12 @@
         "date": "NOW-PLACEHOLDER"
       },
       "frequency": {
-        "value": 7259766666.666667,
+        "value": 7259722222.222222,
         "unit": "Hz",
         "date": "NOW-PLACEHOLDER"
       },
       "pulse_amplitude": {
-        "value": 0.056272727272727266,
+        "value": 0.04936363636363636,
         "unit": "",
         "date": "NOW-PLACEHOLDER"
       },
@@ -180,7 +180,7 @@
   "couplers": [
     {
       "frequency": {
-        "value": 3910600000.0,
+        "value": 3910557894.736842,
         "unit": "Hz",
         "date": "NOW-PLACEHOLDER"
       },
@@ -207,12 +207,12 @@
         "date": "NOW-PLACEHOLDER"
       },
       "control_rz_lambda": {
-        "value": 2.45230316832328,
+        "value": -1.8984209120155586,
         "unit": "rad",
         "date": "NOW-PLACEHOLDER"
       },
       "target_rz_lambda": {
-        "value": 0.5669318155736304,
+        "value": 0.6020853355173454,
         "unit": "rad",
         "date": "NOW-PLACEHOLDER"
       },
@@ -231,14 +231,14 @@
   "discriminators": {
     "lda": {
       "q12": {
-        "coef_0": -4132.783813043082,
-        "coef_1": 5646.721125603648,
-        "intercept": 15.259239114247652
+        "coef_0": -552.2085983515742,
+        "coef_1": 1229.7213210250823,
+        "intercept": 15.211649369760634
       },
       "q13": {
-        "coef_0": 9376.137544299527,
-        "coef_1": 3762.4921754689026,
-        "intercept": -12.660195485836567
+        "coef_0": 62.68684750795859,
+        "coef_1": 1345.3497211520107,
+        "intercept": -3.0651130259760286
       }
     }
   },

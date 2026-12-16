@@ -96,12 +96,13 @@ coupling_map = [ [ 0, 1], [1, 0] ]
 qasm_def = "gate x q { U(pi, 0, pi) q; }"
 parameters = [ ]
 
-# Makes this a simulated device, a chip of these true parameters behind its dummy clusters,
-# which the calibration does not see; tests/fixtures/backend_config.simq2.toml has a whole one.
+# Makes this a simulated device, a chip of these true parameters behind tergite-twin's digital twin of its
+# dummy cluster, which the calibration does not see; tests/fixtures/backend_config.simq2.toml
+# has a whole one.
 # See docs/configuration.md.
 #
 # [simulator.chip]
-# readout_noise = 0.002
+# readout_noise = 0.0067
 #
 # [simulator.chip.qubits.q12]
 # frequency = 4.5116e9

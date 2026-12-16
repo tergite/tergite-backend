@@ -9,6 +9,6 @@
 # Any modifications or derivative works of this code must retain this
 # copyright notice, and modified files need to carry a notice indicating
 # that they have been altered from the originals.
-"""A simulated chip behind the Qblox clusters: schedules compiled for the clusters play on a
-model of the chip's true parameters, which their calibration does not see
+"""A simulated chip behind tergite-twin's digital twin of the Qblox cluster: the programs a schedule
+compiles to play on a model of the chip's true parameters, which its calibration does not see
 """

@@ -913,9 +913,29 @@ class ChipResonator(BaseModel):
     critical_amplitude: _Positive
     internal_quality: _Positive
     coupling_quality: _Positive
-    # the transmission off resonance of a readout of amplitude 1, and its phase in radians
-    amplitude: _Positive = 1.0
-    phase: float = 0.0
+
+    @model_validator(mode="before")
+    @classmethod
+    def check_retired_transmission(cls, data: Any) -> Any:
+        """Refuses the transmission off resonance the chip before tergite-twin's scaled a
+        resonator's readout by, which a feedline that every resonator on it shares has none of
+
+        Args:
+            data: the raw resonator
+
+        Returns:
+            the resonator
+
+        Raises:
+            ValueError: a resonator takes no amplitude or phase since its chip is
+                tergite-twin's; see docs/configuration.md
+        """
+        if isinstance(data, dict) and {"amplitude", "phase"} & set(data):
+            raise ValueError(
+                "a resonator takes no amplitude or phase since its chip is tergite-twin's; "
+                "see docs/configuration.md"
+            )
+        return data
 
 
 class ChipCoupler(BaseModel):
@@ -926,6 +946,11 @@ class ChipCoupler(BaseModel):
     # of its transition from |0> to |1> at zero flux, in hertz
     max_frequency: _Positive
     anharmonicity: float
+    # of its SQUID's junctions: the part of its Josephson energy left at half a flux quantum
+    asymmetry: float = Field(default=0.0, ge=0, le=1)
+    # its relaxation and dephasing times, together or neither; without, it does not decay
+    t1: Optional[_Positive] = None
+    t2: Optional[_Positive] = None
     # its coupling to each of its qubits, by qubit id, in hertz
     couplings: Dict[str, _Positive]
     # its flux, in flux quanta, without a current or a pulse

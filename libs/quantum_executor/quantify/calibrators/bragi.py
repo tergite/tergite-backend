@@ -24,17 +24,8 @@ import logging
 import math
 from dataclasses import replace
 from pathlib import Path
-from typing import (
-    Any,
-    Collection,
-    Dict,
-    Iterator,
-    List,
-    Literal,
-    Mapping,
-    Optional,
-    Tuple,
-)
+from typing import Any, Dict, Iterator, List, Literal, Mapping, Optional, Tuple
+from unittest import mock
 
 import toml
 from bragi_quantum.api.instruments import (
@@ -66,6 +57,7 @@ from bragi_quantum.experiments.results import (
 from qblox_scheduler.backends.graph_compilation import OperationCompilationConfig
 from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
 from qblox_scheduler.structure.model import Numbers, Parameter
+from tergite_twin.lab import Lab
 
 from libs.device_parameters import BackendConfig, DeviceCalibration
 from libs.device_parameters.dtos import (
@@ -86,9 +78,6 @@ from libs.quantum_executor.quantify.device import (
     get_ahead_elements,
     get_cz_config,
     get_element_name,
-)
-from libs.quantum_executor.quantify.simulated_chip.component import (
-    SimulatingClusterComponent,
 )
 from utils.datetime import utc_now_str
 
@@ -278,26 +267,13 @@ class BragiCalibrator(Calibrator):
             the new calibration
 
         Raises:
-            RuntimeError: bragi takes a phase shift to move a carrier ahead, but it
-                moves those of {qubits} behind
             RuntimeError: bragi's {node} failed on {elements}: {error}
         """
         device = hardware.quantum_device
-        behind_elements = set(device.elements) - get_ahead_elements(
-            device,
-            hardware.hardware_config,
-            hardware.backend_config.device_config.phase_directions,
-        )
-        # on its own simulated chip, every carrier goes ahead
-        if behind_elements and hardware.chip is None:
-            raise RuntimeError(
-                "bragi takes a phase shift to move a carrier ahead, but it moves those of "
-                f'{sorted(behind_elements)} behind: set them "ahead" in phase_directions '
-                "if they are, or recalibrate with another BCC_CALIBRATOR"
-            )
         before = DeviceState.from_device(device)
         try:
             set_readout_starts(device, hardware.backend_config)
+            set_phase_directions(device, hardware)
             set_acquisition_channels(device)
             report = self._run(hardware)
             if not report.is_successful:
@@ -310,7 +286,6 @@ class BragiCalibrator(Calibrator):
             report.results,
             hardware.backend_config,
             coupler_roles=get_coupler_roles(self.device_config),
-            behind_elements=behind_elements,
         )
 
     def _run(self, hardware: CalibrationHardware) -> NodeRunReport:
@@ -325,6 +300,8 @@ class BragiCalibrator(Calibrator):
             spi=self.spi_config,
         )
         execution_mode = "dummy" if hardware.cluster_config.is_dummy else "measurement"
+        if hardware.lab is not None:
+            execution_mode = "simulated"
         with contextlib.ExitStack() as stack:
             agent = stack.enter_context(
                 attach_hardware_agent(
@@ -334,7 +311,6 @@ class BragiCalibrator(Calibrator):
                 )
             )
             spi_dac_handler = stack.enter_context(open_spi_dac(hardware, setup))
-            chip = stack.enter_context(open_simulated_chip(hardware))
             orchestrator = stack.enter_context(
                 CalibrationOrchestrator(
                     config=setup,
@@ -342,7 +318,6 @@ class BragiCalibrator(Calibrator):
                     device=hardware.quantum_device,
                     spi_dac_handler=spi_dac_handler,
                     start_from=self._read_previous_results(hardware.quantum_device),
-                    simulated_chip=chip,
                     name=SESSION_NAME,
                 )
             )
@@ -466,6 +441,23 @@ def set_readout_starts(device: QuantumDevice, backend_config: BackendConfig) -> 
                 setattr(submodule, parameter, value.value)
 
 
+def set_phase_directions(device: QuantumDevice, hardware: CalibrationHardware) -> None:
+    """Tells each transmon where a phase shift moves its carrier
+
+    Args:
+        device: the quantum device, of bragi's transmons
+        hardware: the executor's instruments, with the hardware and backend configs
+    """
+    ahead_elements = get_ahead_elements(
+        device,
+        hardware.hardware_config,
+        hardware.backend_config.device_config.phase_directions,
+    )
+    for name, transmon in device.elements.items():
+        is_ahead = name in ahead_elements
+        transmon.drive.phase_direction = "ahead" if is_ahead else "behind"
+
+
 def set_acquisition_channels(device: QuantumDevice) -> None:
     """Gives each transmon an acquisition channel of its own, by which bragi tells the
     readouts of a schedule apart
@@ -567,7 +559,6 @@ def to_device_calibration(
     results: CalibrationResults,
     backend_config: BackendConfig,
     coupler_roles: Optional[Mapping[str, Tuple[str, str]]] = None,
-    behind_elements: Collection[str] = (),
 ) -> DeviceCalibration:
     """Gets the device's calibration from bragi's results of a recalibration: its
     transmons' and couplers' state, and its readout's discriminators
@@ -577,8 +568,6 @@ def to_device_calibration(
         backend_config: the backend's config
         coupler_roles: each coupler's control and target qubits; a coupler without
             them takes the order of its name
-        behind_elements: the transmons whose carrier a phase shift moves behind, on which
-            bragi's phase corrections, shifts that move it ahead, are negated
 
     Returns:
         the calibration
@@ -603,7 +592,6 @@ def to_device_calibration(
                 edge,
                 coupler_id=coupler_ids[name],
                 roles=(coupler_roles or {}).get(name, tuple(name.split("_"))),
-                behind_elements=behind_elements,
             )
             for name, edge in results.device.couplers.items()
             if name in coupler_ids
@@ -649,38 +637,12 @@ def open_spi_dac(
         name=f"{hardware.backend_config.general_config.name}_spi_rack",
     )
     try:
-        yield create_spi_dac(setup, hardware.quantum_device, rack, is_dummy=is_dummy)
+        with _connect_dac_to_chip(hardware.lab):
+            yield create_spi_dac(
+                setup, hardware.quantum_device, rack, is_dummy=is_dummy
+            )
     finally:
         rack.close()
-
-
-@contextlib.contextmanager
-def open_simulated_chip(hardware: CalibrationHardware) -> Iterator[Optional[Any]]:
-    """Plays the recalibration's schedules on bragi's simulated chip of the backend's
-    chip config, rather than on the backend's, behind the dummy cluster
-
-    Args:
-        hardware: the executor's instruments, with its simulated chip, if any
-
-    Yields:
-        bragi's simulated chip; none without the backend's
-    """
-    if hardware.chip is None:
-        yield None
-        return
-    from bragi_quantum.experiments.simulation import ChipConfig, SimulatedChip
-
-    component = hardware.coordinator.get_component(f"ic_{hardware.cluster_name}")
-    chip = SimulatedChip(
-        ChipConfig.model_validate(
-            hardware.backend_config.simulator.chip.model_dump(
-                mode="json", exclude={"qubits": {"__all__": {"phase_direction"}}}
-            )
-        ),
-        should_follow_currents=hardware.chip.should_follow_currents,
-    )
-    with _keep_backend_chip_idle(component):
-        yield chip
 
 
 def _get_flat_parameters(values: Mapping[str, Any], prefix: str = "") -> Dict[str, Any]:
@@ -746,19 +708,16 @@ def _to_coupler(
     edge: BragiCouplerEdge,
     coupler_id: int,
     roles: Tuple[str, str],
-    behind_elements: Collection[str],
 ) -> CouplerCalibration:
     """Gets a coupler's calibration from its edge's state, its phase corrections in
-    radians by control and target, negated for the qubits whose carrier a shift moves behind"""
+    radians by control and target"""
     control_qubit, target_qubit = roles
     parent_phase, child_phase = edge.get_phase_corrections()
     phases = {
         edge.parent_element_name: parent_phase,
         edge.child_element_name: child_phase,
     }
-    control_phase, target_phase = (
-        -phases[qubit] if qubit in behind_elements else phases[qubit] for qubit in roles
-    )
+    control_phase, target_phase = (phases[qubit] for qubit in roles)
     return CouplerCalibration(
         id=coupler_id,
         full_name=name,
@@ -808,15 +767,20 @@ def _get_failure_message(report: NodeRunReport) -> str:
 
 
 @contextlib.contextmanager
-def _keep_backend_chip_idle(component: Any) -> Iterator[None]:
-    """While in the context, the backend's simulating component plays nothing on its own
-    chip, as bragi's chip plays the schedules"""
-    if not isinstance(component, SimulatingClusterComponent):
+def _connect_dac_to_chip(lab: Optional[Lab]) -> Iterator[None]:
+    """While in the context, the DC currents bragi sets on its SPI rack's DACs, from its
+    parking of the couplers on, move those of the lab's chip, if there is one"""
+    if lab is None:
         yield
         return
-    backend_chip = component.chip
-    component.chip = None
-    try:
+    set_dac_currents = SpiDAC.set_dac_currents
+
+    def set_chip_currents(
+        handler: SpiDAC, dac_values: Dict[str, float], *args: Any, **kwargs: Any
+    ) -> None:
+        for coupler, current in dac_values.items():
+            lab.set_current(coupler, current)
+        set_dac_currents(handler, dac_values, *args, **kwargs)
+
+    with mock.patch.object(SpiDAC, "set_dac_currents", set_chip_currents):
         yield
-    finally:
-        component.chip = backend_chip

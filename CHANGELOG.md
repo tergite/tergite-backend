@@ -12,7 +12,7 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 - Added the `bragi` extra and `BCC_CALIBRATOR="bragi"`, which recalibrates the device with bragi-quantum on its own
   cluster and quantum device, from the tuner's device and SPI configs
 - Added `phase_directions` to the device config, where a phase shift moves each qubit's carrier, `"ahead"` or
-  `"behind"`, which jobs and tergite-tuner follow; it was fixed by the side the drive's LO sits on, and replaces
+  `"behind"`, which jobs and both calibrators follow; it was fixed by the side the drive's LO sits on, and replaces
   `reverse_phase_qubits`, which still loads with a deprecation warning
 
 ### Changed
@@ -24,6 +24,9 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
   with a deprecation warning
 - Updated the dependencies with known vulnerabilities, among them cryptography 50, PyJWT 2.15, Starlette 1 and Pillow 13;
   the OpenAPI spec's `ValidationError` now also lists the `input` and `ctx` that FastAPI describes
+- Changed simulated devices to play on tergite-twin's digital twin of their dummy cluster, which runs the Q1 programs,
+  waveforms and NCO and LO settings the driver uploads, where before a stand-in component read the compiled schedule and
+  skipped the drivers and the hardware config's wiring; a resonator's `amplitude` and `phase` are now refused
 
 ### Fixed
 

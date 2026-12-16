@@ -13,15 +13,15 @@
 so that the performance baselines measure the scheduler and not the physics or the tuner;
 dev/perf/record.sh runs the heavy worker with it
 
-The chip is swapped before main.py builds the executor, so BCC_ENV_FILE must name the
+The lab is swapped before main.py builds the executor, so BCC_ENV_FILE must name the
 device's env file: settings is read on import, before main.py could set it.
 """
 
 import libs.quantum_executor.quantify.executor as executor
 import main
-from dev.perf.stub_chip import StubChip
+from dev.perf.stub_chip import get_ground_lab
 
 if __name__ == "__main__":
-    executor.SimulatedChip = StubChip
+    executor.get_lab = get_ground_lab
     executor.recalibrate = lambda **_: None
     main.main()
