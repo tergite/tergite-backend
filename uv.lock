@@ -135,8 +135,8 @@ wheels = [
 
 [[package]]
 name = "bragi-api"
-version = "1.1.0"
-source = { git = "ssh://git@gitlab.quantum.chalmersnextlabs.se/chalmersnextlabs-quantum/bragi-quantum.git?subdirectory=packages%2Fapi&rev=398adb81d72f168ad79476bae30b9359846dc531#398adb81d72f168ad79476bae30b9359846dc531" }
+version = "1.1.0+nextlabs.1"
+source = { git = "ssh://git@gitlab.quantum.chalmersnextlabs.se/chalmersnextlabs-quantum/bragi-quantum.git?subdirectory=packages%2Fapi&rev=baca73a01210fd4ec6b771ac239939f6ea1ffb12#baca73a01210fd4ec6b771ac239939f6ea1ffb12" }
 dependencies = [
     { name = "bragi-datalayer" },
     { name = "bragi-experiments" },
@@ -148,8 +148,8 @@ dependencies = [
 
 [[package]]
 name = "bragi-datalayer"
-version = "1.1.0"
-source = { git = "ssh://git@gitlab.quantum.chalmersnextlabs.se/chalmersnextlabs-quantum/bragi-quantum.git?subdirectory=packages%2Fdatalayer&rev=398adb81d72f168ad79476bae30b9359846dc531#398adb81d72f168ad79476bae30b9359846dc531" }
+version = "1.1.0+nextlabs.1"
+source = { git = "ssh://git@gitlab.quantum.chalmersnextlabs.se/chalmersnextlabs-quantum/bragi-quantum.git?subdirectory=packages%2Fdatalayer&rev=baca73a01210fd4ec6b771ac239939f6ea1ffb12#baca73a01210fd4ec6b771ac239939f6ea1ffb12" }
 dependencies = [
     { name = "numpy" },
     { name = "pydantic" },
@@ -162,8 +162,8 @@ dependencies = [
 
 [[package]]
 name = "bragi-experiments"
-version = "1.1.0"
-source = { git = "ssh://git@gitlab.quantum.chalmersnextlabs.se/chalmersnextlabs-quantum/bragi-quantum.git?subdirectory=packages%2Fexperiments&rev=398adb81d72f168ad79476bae30b9359846dc531#398adb81d72f168ad79476bae30b9359846dc531" }
+version = "1.1.0+nextlabs.1"
+source = { git = "ssh://git@gitlab.quantum.chalmersnextlabs.se/chalmersnextlabs-quantum/bragi-quantum.git?subdirectory=packages%2Fexperiments&rev=baca73a01210fd4ec6b771ac239939f6ea1ffb12#baca73a01210fd4ec6b771ac239939f6ea1ffb12" }
 dependencies = [
     { name = "bragi-api" },
     { name = "bragi-datalayer" },
@@ -182,8 +182,8 @@ dependencies = [
 
 [[package]]
 name = "bragi-quantum"
-version = "1.1.0"
-source = { git = "ssh://git@gitlab.quantum.chalmersnextlabs.se/chalmersnextlabs-quantum/bragi-quantum.git?rev=398adb81d72f168ad79476bae30b9359846dc531#398adb81d72f168ad79476bae30b9359846dc531" }
+version = "1.1.0+nextlabs.1"
+source = { git = "ssh://git@gitlab.quantum.chalmersnextlabs.se/chalmersnextlabs-quantum/bragi-quantum.git?rev=baca73a01210fd4ec6b771ac239939f6ea1ffb12#baca73a01210fd4ec6b771ac239939f6ea1ffb12" }
 dependencies = [
     { name = "bragi-api" },
     { name = "bragi-datalayer" },
@@ -2887,7 +2887,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = "~=1.16" },
-    { name = "bragi-quantum", marker = "extra == 'bragi'", git = "ssh://git@gitlab.quantum.chalmersnextlabs.se/chalmersnextlabs-quantum/bragi-quantum.git?rev=398adb81d72f168ad79476bae30b9359846dc531" },
+    { name = "bragi-quantum", marker = "extra == 'bragi'", git = "ssh://git@gitlab.quantum.chalmersnextlabs.se/chalmersnextlabs-quantum/bragi-quantum.git?rev=baca73a01210fd4ec6b771ac239939f6ea1ffb12" },
     { name = "cryptography", specifier = "~=50.0.0" },
     { name = "fastapi", extras = ["standard"], specifier = "~=0.168.1" },
     { name = "filelock", specifier = "~=4.3.0" },

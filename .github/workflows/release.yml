@@ -1,8 +1,8 @@
 name: Release
 # Builds the deb for amd64 and the pkg for macOS arm64 of bcc, each on that platform, as the
-# Python they ship and some wheels are the platform's, smoke-tests them, and attaches them to the GitHub release of a
-# v* tag. Run by hand, it leaves them as the run's
-# artifacts instead. The rpm packaging in pkg/ is kept but not built.
+# Python they ship and some wheels are the platform's, smoke-tests them, and attaches them, with
+# bragi-quantum's wheels, to the GitHub release of a v* tag. Run by hand, it leaves them as the
+# run's artifacts instead. The rpm packaging in pkg/ is kept but not built.
 
 on:
   push:
@@ -62,6 +62,12 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
       - run: pkg/build.sh
+        env: &read_bragi
+          # lets git, and so uv, read bragi-quantum on Next Labs' GitLab, with a deploy token
+          # of that project whose username is tergite-backend
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: "url.https://tergite-backend:${{ secrets.BRAGI_DEPLOY_TOKEN }}@gitlab.quantum.chalmersnextlabs.se/.insteadOf"
+          GIT_CONFIG_VALUE_0: "ssh://git@gitlab.quantum.chalmersnextlabs.se/"
       - run: pkg/package.sh deb
       - name: Install the package and load an instance with it
         # the runner's apt lists can be out of date for the deb's dependencies
@@ -69,6 +75,8 @@ jobs:
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ./dist/*.deb
           sudo pkg/smoke-test.sh
+      # bragi-quantum is not on PyPI, so the release ships its wheels; they suit any platform
+      - run: cp build/bragi/*.whl dist/
       - uses: actions/upload-artifact@v4
         with:
           name: bcc-linux-amd64
@@ -85,6 +93,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
       - run: pkg/build.sh
+        env: *read_bragi
       - run: pkg/macos/build.sh
       - name: Install the package and load an instance with it
         run: |

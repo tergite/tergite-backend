@@ -15,9 +15,10 @@ for file in $(cat published/*); do
 	case $file in
 	tergite-backend_*.deb) name="Backend for Debian 13 and Ubuntu 24.04 onwards (amd64)" ;;
 	tergite-backend-*.pkg) name="Backend for macOS (Apple silicon)" ;;
+	bragi_*.whl) name="bragi-quantum's ${file%%-*} (Python wheel)" ;;
 	*) name=$file ;;
 	esac
-	links=$(jq --arg name "$name" --arg url "$api/packages/generic/tergite-backend/$version/$file" \
+	links=$(jq --arg name "$name" --arg url "$api/packages/generic/tergite-backend/$version/${file//+/%2B}" \
 		'. + [{name: $name, url: $url, link_type: "package"}]' <<<"$links")
 done
 

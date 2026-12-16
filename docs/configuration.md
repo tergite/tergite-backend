@@ -82,8 +82,17 @@ A device whose calibrator is not installed refuses to start, naming the extra to
 The calibrator runs on the device's own cluster, instrument coordinator and quantum device,
 and leaves them open.
 
-bragi-quantum is not on PyPI yet, so its extra installs from git with uv only, which takes the
-members of its workspace from the same commit. It reads the same configs as the tuner: the
+The installers hold both calibrators. bragi-quantum is not on PyPI yet, so each release also
+ships its wheels, built from the commit that release pins, which pip installs beside the
+backend:
+
+```shell
+pip install "bragi-quantum~=1.1" \
+  --find-links https://github.com/tergite/tergite-backend/releases/expanded_assets/v<version>
+```
+
+From a checkout, its extra installs from git, with uv only and with access to Next Labs'
+copy of bragi-quantum. It reads the same configs as the tuner: the
 device config's rough parameters, under the names it gives them, where the seed has no
 calibration, and each coupler's `spi_module_number` and `dac_name` from the SPI config. A
 coupler's `control_qubit`, `target_qubit` and `cz_phase_path` in the device config say which
