@@ -63,6 +63,8 @@ bragi-tests:
   variables:
     UV_CACHE_DIR: "$CI_PROJECT_DIR/.cache/uv"
   script:
+    # bragi-quantum is a private project of this GitLab, which lets this one's job token read it
+    - git config --global url."https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/".insteadOf "ssh://git@${CI_SERVER_HOST}/"
     - uv sync --dev --extra bragi
     - source .venv/bin/activate
     - pytest tests/api/test_bragi_recalibration.py tests/services/test_bragi_calibrator.py tests/services/test_bragi_chip_calibration.py tests/services/test_device_elements.py
