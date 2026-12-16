@@ -65,7 +65,7 @@ bragi-tests:
   script:
     - uv sync --dev --extra bragi
     - source .venv/bin/activate
-    - pytest tests/api/test_bragi_recalibration.py tests/services/test_bragi_calibrator.py tests/services/test_device_elements.py
+    - pytest tests/api/test_bragi_recalibration.py tests/services/test_bragi_calibrator.py tests/services/test_bragi_chip_calibration.py tests/services/test_device_elements.py
   cache:
     key: "uv-cache-bragi-$CI_COMMIT_REF_SLUG"
     paths:
