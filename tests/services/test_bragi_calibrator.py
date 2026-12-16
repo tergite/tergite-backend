@@ -34,9 +34,13 @@ from qblox_scheduler.device_under_test.quantum_device import (  # noqa: E402
 from libs.quantum_executor.quantify.calibrators import CalibrationFiles  # noqa: E402
 from libs.quantum_executor.quantify.calibrators.bragi import (  # noqa: E402
     BRAGI_ELEMENTS,
+    FIXED_DURATION_COUPLER_NODES,
     BragiCalibrator,
+    get_calibration_graph,
+    get_cz_transition,
     get_node_runs,
     read_spi_config,
+    set_acquisition_channels,
     set_readout_starts,
     to_device_calibration,
 )
@@ -89,13 +93,15 @@ def test_a_recalibration_runs_the_qubit_nodes_then_each_couplers():
     assert names[0] == ("resonator_spectroscopy", None, None)
     assert ("ramsey_fringes_12", ["q12"], None) in names
     assert ("ramsey_fringes_12", ["q13"], None) in names
-    assert names[-7:] == [
+    assert names[-9:] == [
         ("cz_parametrization", None, ["q12_q13"]),
         ("cz_phases_local", None, ["q12_q13"]),
+        ("cz_phases_local_swap", None, ["q12_q13"]),
         ("tqg_randomized_benchmarking", None, ["q12_q13"]),
         ("cz_chevron", None, ["q13_q14"]),
         ("cz_parametrization", None, ["q13_q14"]),
         ("cz_phases_local", None, ["q13_q14"]),
+        ("cz_phases_local_swap", None, ["q13_q14"]),
         ("tqg_randomized_benchmarking", None, ["q13_q14"]),
     ]
 
@@ -117,7 +123,53 @@ def test_an_elements_rough_parameters_are_its_kinds_then_its_own_in_bragis_names
         "cz.square_amp": 0.5,
         "control_qubit": "q13",
         "target_qubit": "q12",
+        "cz.transition": "02",
     }
+
+
+@pytest.mark.parametrize(
+    "parameters, expected",
+    [
+        ({}, "20"),
+        ({"control_qubit": "q12", "cz_phase_path": "via_20"}, "20"),
+        ({"control_qubit": "q12", "cz_phase_path": "via_02"}, "02"),
+        ({"control_qubit": "q13", "cz_phase_path": "via_20"}, "02"),
+        ({"control_qubit": "q13", "cz_phase_path": "via_02"}, "20"),
+    ],
+)
+def test_bragis_transition_names_the_qubit_the_device_config_takes_to_2(
+    parameters, expected
+):
+    assert get_cz_transition("q12_q13", parameters) == expected
+
+
+def test_bragis_coupler_nodes_run_each_couplers_transition(calibrator, backend_config):
+    device = QuantumDevice("test_bragi_transitions")
+    apply_calibration(
+        device, backend_config, BRAGI_ELEMENTS, calibrator.get_rough_parameters
+    )
+
+    graph = get_calibration_graph(device)
+
+    for node in FIXED_DURATION_COUPLER_NODES:
+        parameters = graph.nodes[node].create().parameters
+        assert parameters.for_coupler("q12_q13").cz_transition == "02"
+
+
+def test_each_transmon_reads_out_on_an_acquisition_channel_of_its_own(backend_config):
+    device = QuantumDevice("test_bragi_acquisition_channels")
+    apply_calibration(device, backend_config, BRAGI_ELEMENTS)
+
+    set_acquisition_channels(device)
+
+    for channel, transmon in enumerate(device.elements.values()):
+        readouts = (
+            transmon.measure,
+            transmon.measure_1,
+            transmon.measure_2state_opt,
+            transmon.measure_3state_opt,
+        )
+        assert {readout.acq_channel for readout in readouts} == {channel}
 
 
 def test_rough_parameters_reach_the_device_where_its_calibration_has_none(
@@ -147,11 +199,17 @@ def test_the_spi_config_gives_bragi_each_couplers_dac_alone(tmp_path):
     assert read_spi_config(tmp_path / "missing.toml") is None
 
 
+@pytest.mark.parametrize("transition", ["20", "02"])
 def test_bragis_device_state_gives_back_the_calibration_it_was_set_from(
-    backend_config,
+    backend_config, transition
 ):
-    device = QuantumDevice("test_bragi_round_trip")
-    apply_calibration(device, backend_config, BRAGI_ELEMENTS)
+    device = QuantumDevice(f"test_bragi_round_trip_{transition}")
+    apply_calibration(
+        device,
+        backend_config,
+        BRAGI_ELEMENTS,
+        lambda _, is_coupler: {"cz.transition": transition} if is_coupler else {},
+    )
     set_readout_starts(device, backend_config)
     expected = DeviceCalibration.from_config(backend_config)
     roles = {

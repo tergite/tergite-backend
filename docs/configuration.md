@@ -85,11 +85,13 @@ and leaves them open.
 bragi-quantum is not on PyPI yet, so its extra installs from git with uv only, which takes the
 members of its workspace from the same commit. It reads the same configs as the tuner: the
 device config's rough parameters, under the names it gives them, where the seed has no
-calibration, and each coupler's `spi_module_number` and `dac_name` from the SPI config. The
-node config is the tuner's alone: bragi sweeps as its own node registry says. bragi keeps its
-results in `{seed}.bragi.json`, beside the seed, and starts the next recalibration from them; it
-writes nothing else. On a simulated device, it plays the recalibration on the device's own
-simulated chip.
+calibration, and each coupler's `spi_module_number` and `dac_name` from the SPI config. A
+coupler's `control_qubit`, `target_qubit` and `cz_phase_path` in the device config say which
+of its qubits the CZ takes to |2>: the control by `via_20`, the target by `via_02`, or the
+first of its name if they are left out. The node config is the tuner's alone: bragi sweeps as
+its own node registry says. bragi keeps its results in `{seed}.bragi.json`, beside the seed,
+and starts the next recalibration from them; it writes nothing else. On a simulated device, it
+plays the recalibration on the device's own simulated chip.
 
 #### Phase Directions
 

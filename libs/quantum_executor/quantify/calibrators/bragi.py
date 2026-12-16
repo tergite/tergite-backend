@@ -22,6 +22,7 @@ beside the seed, to start the next recalibration from.
 import contextlib
 import logging
 import math
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Literal, Mapping, Optional, Tuple
 from unittest import mock
@@ -44,8 +45,9 @@ from bragi_quantum.datalayer.models.device import DeviceConfiguration
 from bragi_quantum.datalayer.models.qubit import ExtendedTransmon
 from bragi_quantum.datalayer.models.spi import SpiConfig
 from bragi_quantum.datalayer.utils.device.spi import SpiDAC
-from bragi_quantum.experiments.node_graph import NodeRun
+from bragi_quantum.experiments.node_graph import CalibrationGraph, NodeRun
 from bragi_quantum.experiments.node_names import NodeName
+from bragi_quantum.experiments.registry import load_node_registry
 from bragi_quantum.experiments.results import (
     CalibrationResults,
     DeviceState,
@@ -105,11 +107,13 @@ FIXED_DURATION_COUPLER_NODES = (
     NodeName.CZ_CHEVRON,
     NodeName.CZ_PARAMETRIZATION,
     NodeName.CZ_PHASES_LOCAL,
+    NodeName.CZ_PHASES_LOCAL_SWAP,
     NodeName.TQG_RANDOMIZED_BENCHMARKING,
 )
 COUPLER_NODES = (
     NodeName.CZ_PARAMETRIZATION,
     NodeName.CZ_PHASES_LOCAL,
+    NodeName.CZ_PHASES_LOCAL_SWAP,
     NodeName.TQG_RANDOMIZED_BENCHMARKING,
 )
 # what the backend's device config names a rough parameter, which bragi's transmon has
@@ -120,12 +124,15 @@ DEVICE_CONFIG_ALIASES = {
     "VNA_frequency": "clock_freqs.readout",
 }
 SESSION_NAME = "recalibration"
+# which qubit of a coupler its CZ takes to |2>, as bragi names it: the first of the
+# coupler's name by 20, the second by 02
+CZTransition = Literal["20", "02"]
 
 _logger = logging.getLogger(__name__)
 
 
 class BragiCouplerCZ(ParametricCZSubmodule):
-    """bragi-quantum's CZ parameters, and the wait around the CZ's pulse"""
+    """bragi-quantum's CZ parameters, the wait around the CZ's pulse, and its transition"""
 
     wait: float = Parameter(
         docstring="The wait before and after the CZ's pulse.",
@@ -133,14 +140,18 @@ class BragiCouplerCZ(ParametricCZSubmodule):
         initial_value=0.0,
         vals=Numbers(min_value=0, max_value=1e12, allow_nan=True),
     )
+    transition: CZTransition = Parameter(
+        docstring="The qubit the CZ takes to |2>: the parent by 20, the child by 02.",
+        initial_value="20",
+    )
 
 
 class BragiCouplerEdge(ExtendedCompositeSquareEdge):
     """A tunable coupler between two transmons, named {parent}_{child}, with bragi-quantum's
-    CZ parameters, which a recalibration sets; its CZ is the backend's, its parent's phase
-    correction bragi's control one and its child's bragi's target one"""
+    CZ parameters, which a recalibration sets; its CZ is the backend's. bragi's target phase
+    correction is that of the qubit the CZ takes to |2>, its control one the other's"""
 
-    edge_type: Literal["BragiCouplerEdge"] = "BragiCouplerEdge"
+    # edge_type stays bragi's, as the results it keeps load as its own edge alone
     cz: BragiCouplerCZ
 
     def set_cz(self, cz: CZSettings) -> None:
@@ -153,8 +164,21 @@ class BragiCouplerEdge(ExtendedCompositeSquareEdge):
         self.cz.square_duration = cz.duration
         self.cz.wait = cz.wait
         self.cz.cz_freq = CZ_DOWNCONVERT_FREQUENCY - cz.frequency
-        self.cz.control_phase_correction = cz.parent_phase
-        self.cz.target_phase_correction = cz.child_phase
+        control_phase, target_phase = self._convert_by_transition(
+            cz.parent_phase, cz.child_phase
+        )
+        self.cz.control_phase_correction = control_phase
+        self.cz.target_phase_correction = target_phase
+
+    def get_phase_corrections(self) -> Tuple[float, float]:
+        """Gets the phase corrections of the parent and child transmons after the CZ
+
+        Returns:
+            the parent's and the child's, in degrees
+        """
+        return self._convert_by_transition(
+            self.cz.control_phase_correction, self.cz.target_phase_correction
+        )
 
     def generate_edge_config(self) -> Dict[str, Dict[str, OperationCompilationConfig]]:
         """Gets the compilation config of this edge's operations, its CZ the backend's
@@ -163,6 +187,7 @@ class BragiCouplerEdge(ExtendedCompositeSquareEdge):
             the operations' compilation configs, keyed by this edge's name
         """
         config = super().generate_edge_config()
+        parent_phase, child_phase = self.get_phase_corrections()
         config[self.name]["CZ"] = get_cz_config(
             self,
             CZSettings(
@@ -170,11 +195,18 @@ class BragiCouplerEdge(ExtendedCompositeSquareEdge):
                 duration=self.cz.square_duration,
                 wait=self.cz.wait,
                 frequency=self.get_cz_clock_frequency(),
-                parent_phase=self.cz.control_phase_correction,
-                child_phase=self.cz.target_phase_correction,
+                parent_phase=parent_phase,
+                child_phase=child_phase,
             ),
         )
         return config
+
+    def _convert_by_transition(
+        self, first: float, second: float
+    ) -> Tuple[float, float]:
+        """Takes values by parent and child to ones by bragi's control and target, or
+        back"""
+        return (first, second) if self.cz.transition == "02" else (second, first)
 
 
 # the elements of a device that bragi-quantum calibrates in place
@@ -217,6 +249,8 @@ class BragiCalibrator(Calibrator):
             section = sections.get(kind, {})
             for values in (section.get("all", {}), section.get(name, {})):
                 parameters.update(_get_flat_parameters(values))
+        if is_coupler:
+            parameters["cz.transition"] = get_cz_transition(name, parameters)
         return {
             DEVICE_CONFIG_ALIASES.get(key, key): value
             for key, value in parameters.items()
@@ -240,6 +274,7 @@ class BragiCalibrator(Calibrator):
         try:
             set_readout_starts(device, hardware.backend_config)
             set_phase_directions(device, hardware)
+            set_acquisition_channels(device)
             report = self._run(hardware)
             if not report.is_successful:
                 raise RuntimeError(_get_failure_message(report))
@@ -294,6 +329,7 @@ class BragiCalibrator(Calibrator):
                 ),
                 qubits=device_config.qubit_ids,
                 couplers=get_coupler_names(backend_config),
+                graph=get_calibration_graph(hardware.quantum_device),
                 force=True,
                 session_options=SessionOptions(
                     session_name=SESSION_NAME, execution_mode=execution_mode
@@ -420,6 +456,61 @@ def set_phase_directions(device: QuantumDevice, hardware: CalibrationHardware) -
     for name, transmon in device.elements.items():
         is_ahead = name in ahead_elements
         transmon.drive.phase_direction = "ahead" if is_ahead else "behind"
+
+
+def set_acquisition_channels(device: QuantumDevice) -> None:
+    """Gives each transmon an acquisition channel of its own, by which bragi tells the
+    readouts of a schedule apart
+
+    Args:
+        device: the quantum device, of bragi's transmons
+    """
+    for channel, transmon in enumerate(device.elements.values()):
+        for submodule in transmon.submodules.values():
+            if "acq_channel" in type(submodule).model_fields:
+                submodule.acq_channel = channel
+
+
+def get_calibration_graph(device: QuantumDevice) -> CalibrationGraph:
+    """Gets bragi's node definitions, its coupler nodes' with each coupler's transition
+
+    Args:
+        device: the quantum device, with its coupler edges
+
+    Returns:
+        the graph of the definitions
+    """
+    transitions = {name: edge.cz.transition for name, edge in device.edges.items()}
+    definitions = load_node_registry()
+    return CalibrationGraph.from_registry(
+        nodes=[
+            replace(
+                definitions[node],
+                parameters={
+                    **definitions[node].parameters,
+                    "custom_parameters": {"cz_transition": transitions},
+                },
+            )
+            for node in FIXED_DURATION_COUPLER_NODES
+        ]
+    )
+
+
+def get_cz_transition(name: str, parameters: Mapping[str, Any]) -> CZTransition:
+    """Gets a coupler's transition from what the backend's device config says of its CZ
+
+    Args:
+        name: the coupler's name, e.g. q12_q13
+        parameters: its parameters in the device config: by the cz_phase_path via_20, the
+            default, the control_qubit goes to |2>, and by via_02 the target_qubit
+
+    Returns:
+        the transition as bragi names it
+    """
+    parent = name.split("_")[0]
+    is_parent_control = parameters.get("control_qubit", parent) == parent
+    is_control_excited = parameters.get("cz_phase_path", "via_20") == "via_20"
+    return "20" if is_parent_control == is_control_excited else "02"
 
 
 def read_spi_config(spi_config: Path) -> Optional[SpiConfig]:
@@ -614,16 +705,17 @@ def _to_resonator(name: str, transmon: ExtendedTransmon) -> ResonatorCalibration
 
 def _to_coupler(
     name: str,
-    edge: ExtendedCompositeSquareEdge,
+    edge: BragiCouplerEdge,
     coupler_id: int,
     roles: Tuple[str, str],
 ) -> CouplerCalibration:
     """Gets a coupler's calibration from its edge's state, its phase corrections in
     radians by control and target"""
     control_qubit, target_qubit = roles
+    parent_phase, child_phase = edge.get_phase_corrections()
     phases = {
-        edge.parent_element_name: edge.cz.control_phase_correction,
-        edge.child_element_name: edge.cz.target_phase_correction,
+        edge.parent_element_name: parent_phase,
+        edge.child_element_name: child_phase,
     }
     control_phase, target_phase = (phases[qubit] for qubit in roles)
     return CouplerCalibration(
