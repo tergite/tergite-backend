@@ -114,7 +114,7 @@ Changelog = "https://github.com/tergite/tergite-backend/blob/main/CHANGELOG.md"
 
 [tool.uv.sources]
 # until a release of it is on PyPI; uv takes the members of its workspace from the same commit
-bragi-quantum = { git = "ssh://git@gitlab.quantum.chalmersnextlabs.se/chalmersnextlabs-quantum/bragi-quantum.git", rev = "baca73a01210fd4ec6b771ac239939f6ea1ffb12" }
+bragi-quantum = { git = "ssh://git@gitlab.quantum.chalmersnextlabs.se/chalmersnextlabs-quantum/bragi-quantum.git", tag = "v1.1.0+nextlabs.2" }
 
 [tool.uv]
 # qblox-scheduler caps pyqt5-qt5 at 5.15.2 on Windows, which uv would otherwise take on
