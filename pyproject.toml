@@ -157,7 +157,7 @@ timeout = 120
 timeout_method = "thread"
 markers = [
   "real_time: its outcome depends on how fast the machine works through the jobs against bookings, so it runs alone, not beside other workers",
-  "full_recalibration: recalibrates on tergite-tuner's own sweeps, in full, which takes about an hour, so it is skipped unless --full-recalibration is passed",
+  "full_recalibration: recalibrates on tergite-tuner's own sweeps, in full, which takes some 25 minutes, so it is skipped unless --full-recalibration is passed",
 ]
 filterwarnings = [
   # NetworkX edges= kwarg change (message starts with \n so .*edges=.* won't match)
