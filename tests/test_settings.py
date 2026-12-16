@@ -1,6 +1,7 @@
 """Tests for the settings and configs"""
 
 import importlib
+import json
 from pathlib import Path
 
 import pytest
@@ -48,6 +49,22 @@ def test_load_quantify_config_files():
     # Both configuration files are validated in QuantifyMetadata
     assert conf_metadata
     assert conf
+
+
+def test_load_quantify_config_of_quantify_schedulers_config_type(tmp_path):
+    from libs.quantum_executor.quantify.utils.config import load_quantify_config
+
+    config = json.loads(Path(_QUANTIFY_CONFIG_FILE).read_text())
+    config["config_type"] = (
+        "quantify_scheduler.backends.qblox_backend.QbloxHardwareCompilationConfig"
+    )
+    config_file = tmp_path / "quantify-config.json"
+    config_file.write_text(json.dumps(config))
+
+    loaded = load_quantify_config(config_file)
+
+    expected = load_quantify_config(_QUANTIFY_CONFIG_FILE)
+    assert loaded.model_dump() == expected.model_dump()
 
 
 @pytest.fixture(autouse=True)

@@ -16,12 +16,13 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 import numpy as np
-from quantify_scheduler.enums import BinMode
+from qblox_scheduler.enums import BinMode
 
 from libs.quantum_executor.quantify.simulated_chip.timeline import (
     Acquisition,
     ClockChange,
     Clocks,
+    Loop,
     Pulse,
     Timeline,
     get_turns,
@@ -90,10 +91,16 @@ def to_timeline(snapshot: Dict[str, Any], waveforms: Dict[str, Any]) -> Timeline
         clock_changes=[ClockChange(**change) for change in snapshot["clock_changes"]],
         acquisitions=[
             Acquisition(
-                **acquisition
+                **{
+                    name: value
+                    for name, value in acquisition.items()
+                    # quantify-scheduler's acquisitions had indices, which the
+                    # snapshots from before the refactor keep
+                    if name != "index"
+                }
                 | {
                     "bin_mode": BinMode(acquisition["bin_mode"]),
-                    "loops": tuple(tuple(loop) for loop in acquisition["loops"]),
+                    "loops": tuple(Loop(*loop) for loop in acquisition["loops"]),
                 }
             )
             for acquisition in snapshot["acquisitions"]
@@ -112,7 +119,8 @@ def get_qubit_events(timeline: Timeline) -> Dict[str, List[QubitEvent]]:
         the events of each qubit, by its name
     """
     clocks = Clocks(timeline)
-    events = [_get_pulse_event(pulse, timeline, clocks) for pulse in timeline.pulses]
+    pulses = _join_offsets(timeline.pulses)
+    events = [_get_pulse_event(pulse, timeline, clocks) for pulse in pulses]
     events += [
         QubitEvent(
             kind="acquisition",
@@ -214,6 +222,28 @@ def get_times_of_flight(events: List[QubitEvent]) -> List[int]:
         elif event.kind == "acquisition" and readout_start is not None:
             times.append(event.start - readout_start)
     return times
+
+
+def _join_offsets(pulses: List[Pulse]) -> List[Pulse]:
+    """Joins each voltage offset with the pulse that starts where it ends on its port and
+    clock: qblox-scheduler plays a long readout pulse as both, quantify-scheduler as one
+    """
+    by_end = {
+        (pulse.port, pulse.clock, pulse.start + len(pulse.samples)): pulse
+        for pulse in pulses
+        if isinstance(pulse.key, tuple) and pulse.key[0] == "offset"
+    }
+    joined = {id(pulse): pulse for pulse in pulses}
+    for pulse in pulses:
+        offset = by_end.get((pulse.port, pulse.clock, pulse.start))
+        if offset is None or id(offset) not in joined:
+            continue
+        del joined[id(offset)], joined[id(pulse)]
+        samples = np.concatenate([offset.samples, pulse.samples])
+        joined[id(offset)] = Pulse(
+            offset.start, offset.port, offset.clock, samples, (offset.key, pulse.key)
+        )
+    return list(joined.values())
 
 
 def _get_pulse_event(pulse: Pulse, timeline: Timeline, clocks: Clocks) -> QubitEvent:

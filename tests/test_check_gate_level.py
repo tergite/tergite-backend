@@ -205,7 +205,7 @@ def _check(
 
 def _get_hardware_config(hardware_config: Optional[dict]) -> Any:
     """The hardware config of the dict, or else the test one"""
-    from quantify_scheduler.backends.qblox_backend import (
+    from qblox_scheduler.backends.qblox_backend import (
         QbloxHardwareCompilationConfig,
     )
 

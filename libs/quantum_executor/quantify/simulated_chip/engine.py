@@ -19,7 +19,8 @@ pulses join in a schedule evolve as one register. An acquisition reads its trans
 state at its start without collapsing it: an averaging bin holds the mean of the levels'
 responses weighted by their populations, an appending one a response of a level drawn for
 each shot, jointly with the others acquired at once, each with the noise of its shots. A
-loop's body plays once, each of its iterations read out from it, so a body starts with a
+loop whose body does not depend on its variables, as the schedule's repetitions, plays its
+body once, each of its iterations read out from it, so such a body starts or ends with a
 reset.
 """
 
@@ -27,11 +28,15 @@ import math
 from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Dict, Hashable, List, Optional, Sequence, Tuple, Union
+from typing import Dict, Hashable, List, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
-from quantify_scheduler.enums import BinMode
-from quantify_scheduler.schedules.schedule import ScheduleBase
+from qblox_scheduler.enums import BinMode
+from qblox_scheduler.helpers.generate_acq_channels_data import (
+    AcquisitionIndices,
+    generate_acq_channels_data,
+)
+from qblox_scheduler.schedules.schedule import TimeableScheduleBase
 
 from libs.device_parameters.dtos import ChipConfig
 from utils.exc import UnsupportedCircuitError
@@ -59,18 +64,25 @@ _DRIVE_PORT = ":mw"
 _READOUT_PORT = ":res"
 _FLUX_PORT = ":fl"
 _PROTOCOLS = ("SSBIntegrationComplex",)
+_AVERAGING_BIN_MODES = (BinMode.AVERAGE, BinMode.AVERAGE_APPEND)
 
 
 @dataclass(frozen=True)
 class AcquiredChannel:
-    """What an acquisition channel's bins hold: for an averaging bin mode, the mean of
-    each acquisition index's shots, in the order of the indices; for an appending one,
-    each shot, those of a repetition in the order they ran, repetition after repetition
+    """What an acquisition channel's bins hold
+
+    Attributes:
+        bin_mode: the channel's bin mode
+        indices: the acquisition index of each value
+        values: for an averaging bin mode, the mean of each index's shots; for an
+            appending one, each shot
+        counts: how many shots each value averages
     """
 
     bin_mode: BinMode
     indices: List[int]
     values: np.ndarray
+    counts: List[int]
 
 
 class SimulatedChip:
@@ -112,7 +124,7 @@ class SimulatedChip:
         self._couplers = _get_couplers(self.chip, self._currents)
         self._transmons = _get_transmons(self.chip, self._couplers)
 
-    def run(self, compiled: ScheduleBase) -> Dict[int, AcquiredChannel]:
+    def run(self, compiled: TimeableScheduleBase) -> Dict[Hashable, AcquiredChannel]:
         """Plays the compiled schedule and reads out its acquisitions
 
         Args:
@@ -124,10 +136,11 @@ class SimulatedChip:
         Raises:
             ValueError: the simulated chip plays no {operation}
             ValueError: the simulated chip has no transmon {name}, or no coupler {name}
-            ValueError: the simulated chip acquires no {protocol}
+            ValueError: the simulated chip acquires no {protocol}, or bins no {mode}
             ValueError: overlapping pulses drive {name}
             ValueError: acquisition channel {channel} mixes bin modes, or acquires on more
                 than one port and clock
+            ValueError: qblox-scheduler numbered no acquisition {label}
             UnsupportedCircuitError: the simulated chip reads a transmon once between its
                 resets, after what else plays on it
         """
@@ -145,7 +158,12 @@ class SimulatedChip:
             acquisition: self._get_responses(acquisition, pulses, clocks)
             for acquisition in timeline.acquisitions
         }
-        return self._read_out(timeline, readouts, responses)
+        indices = generate_acq_channels_data(compiled)[1]
+        bins = {
+            acquisition: _get_acquisition_indices(acquisition, indices)
+            for acquisition in timeline.acquisitions
+        }
+        return self._read_out(timeline, readouts, responses, bins)
 
     def _get_responses(
         self,
@@ -187,39 +205,52 @@ class SimulatedChip:
         timeline: Timeline,
         readouts: Dict[Acquisition, "_Readout"],
         responses: Dict[Acquisition, np.ndarray],
-    ) -> Dict[int, AcquiredChannel]:
+        bins: Dict[Acquisition, np.ndarray],
+    ) -> Dict[Hashable, AcquiredChannel]:
         """Reads each channel's acquisitions out into its bins
 
         Raises:
             ValueError: acquisition channel {channel} mixes bin modes, or acquires on more
                 than one port and clock
+            ValueError: the simulated chip bins no {mode}
         """
-        levels = self._generate_levels(readouts, timeline.repetitions)
+        levels = self._generate_levels(readouts)
         acquired = {}
         for channel, acquisitions in _get_channels(timeline).items():
-            if acquisitions[0].bin_mode == BinMode.AVERAGE:
+            bin_mode = acquisitions[0].bin_mode
+            if bin_mode in _AVERAGING_BIN_MODES:
                 acquired[channel] = self._get_averages(
-                    acquisitions, timeline.repetitions, readouts, responses
+                    acquisitions, timeline.repetitions, readouts, responses, bins
+                )
+            elif bin_mode == BinMode.APPEND:
+                acquired[channel] = self._get_shots(
+                    acquisitions, levels, responses, bins
                 )
             else:
-                acquired[channel] = self._get_shots(acquisitions, levels, responses)
+                raise ValueError(f"the simulated chip bins no {bin_mode}")
         return acquired
 
     def _generate_levels(
-        self, readouts: Dict[Acquisition, "_Readout"], repetitions: int
+        self, readouts: Dict[Acquisition, "_Readout"]
     ) -> Dict[Acquisition, np.ndarray]:
         """Generates the level of each shot of each appending acquisition, jointly with the
-        others of its readout, by repetition and iteration"""
+        others of its readout, by iteration of its loops
+
+        Raises:
+            ValueError: acquisitions read out at once run in different loops
+        """
         levels = {}
-        for readout in set(readouts.values()):
+        for readout in dict.fromkeys(readouts.values()):
             first = readout.acquisitions[0]
             if first.bin_mode != BinMode.APPEND:
                 continue
+            if any(
+                item.iterations != first.iterations for item in readout.acquisitions
+            ):
+                raise ValueError("acquisitions read out at once run in different loops")
             probabilities = readout.probabilities.ravel()
             drawn = self._rng.choice(
-                len(probabilities),
-                size=(repetitions, first.iterations),
-                p=probabilities,
+                len(probabilities), size=first.iterations, p=probabilities
             )
             joint = np.unravel_index(drawn, readout.probabilities.shape)
             levels.update(zip(readout.acquisitions, joint))
@@ -231,6 +262,7 @@ class SimulatedChip:
         repetitions: int,
         readouts: Dict[Acquisition, "_Readout"],
         responses: Dict[Acquisition, np.ndarray],
+        bins: Dict[Acquisition, np.ndarray],
     ) -> AcquiredChannel:
         """Averages each acquisition index's shots, each acquisition's mean response with
         the noise of its shots' mean"""
@@ -238,40 +270,41 @@ class SimulatedChip:
         variances: Dict[int, float] = defaultdict(float)
         counts: Dict[int, int] = defaultdict(int)
         for acquisition in acquisitions:
-            shots = repetitions * acquisition.iterations
             populations = readouts[acquisition].get_populations(acquisition)
-            sums[acquisition.index] += shots * (populations @ responses[acquisition])
-            variances[acquisition.index] += shots * self._get_noise(acquisition) ** 2
-            counts[acquisition.index] += shots
+            mean = populations @ responses[acquisition]
+            variance = self._get_noise(acquisition) ** 2
+            unique, iterations = np.unique(bins[acquisition], return_counts=True)
+            for index, count in zip(unique.tolist(), iterations.tolist()):
+                shots = count * repetitions
+                sums[index] += shots * mean
+                variances[index] += shots * variance
+                counts[index] += shots
         indices = sorted(sums)
-        values = np.array([sums[index] / counts[index] for index in indices])
-        deviations = np.array(
-            [np.sqrt(variances[index]) / counts[index] for index in indices]
-        )
+        totals = np.array([counts[index] for index in indices])
+        values = np.array([sums[index] for index in indices]) / totals
+        deviations = np.sqrt([variances[index] for index in indices]) / totals
         values += deviations * (self._rng.normal(size=(len(indices), 2)) @ [1, 1j])
-        return AcquiredChannel(BinMode.AVERAGE, indices, values)
+        return AcquiredChannel(BinMode.AVERAGE_APPEND, indices, values, totals.tolist())
 
     def _get_shots(
         self,
         acquisitions: List[Acquisition],
         levels: Dict[Acquisition, np.ndarray],
         responses: Dict[Acquisition, np.ndarray],
+        bins: Dict[Acquisition, np.ndarray],
     ) -> AcquiredChannel:
-        """Gets each shot of each acquisition, its level's response with noise, in the
-        order they run"""
-        starts, indices, shots = [], [], []
+        """Gets each shot of each acquisition, its level's response with noise"""
+        indices, shots = [], []
         for acquisition in acquisitions:
             drawn = levels[acquisition]
-            noise = self._rng.normal(size=(*drawn.shape, 2)) @ [1, 1j]
+            noise = self._rng.normal(size=(len(drawn), 2)) @ [1, 1j]
             shots.append(
                 responses[acquisition][drawn] + self._get_noise(acquisition) * noise
             )
-            starts.append(acquisition.get_starts())
-            indices.append(np.full(acquisition.iterations, acquisition.index))
-        order = np.argsort(np.concatenate(starts), kind="stable")
-        values = np.concatenate(shots, axis=1)[:, order].ravel()
+            indices.append(bins[acquisition])
+        all_indices = np.concatenate(indices).tolist()
         return AcquiredChannel(
-            BinMode.APPEND, np.concatenate(indices)[order].tolist(), values
+            BinMode.APPEND, all_indices, np.concatenate(shots), [1] * len(all_indices)
         )
 
     def _get_noise(self, acquisition: Acquisition) -> float:
@@ -665,14 +698,14 @@ def _get_overlapping(pulses: List[Pulse], acquisition: Acquisition) -> List[Puls
     return [pulse for pulse in pulses[:position] if pulse.end > acquisition.start]
 
 
-def _get_channels(timeline: Timeline) -> Dict[int, List[Acquisition]]:
+def _get_channels(timeline: Timeline) -> Dict[Hashable, List[Acquisition]]:
     """Gets each channel's acquisitions
 
     Raises:
         ValueError: acquisition channel {channel} mixes bin modes, or acquires on more
             than one port and clock
     """
-    channels: Dict[int, List[Acquisition]] = defaultdict(list)
+    channels: Dict[Hashable, List[Acquisition]] = defaultdict(list)
     for acquisition in timeline.acquisitions:
         channels[acquisition.channel].append(acquisition)
     for channel, acquisitions in channels.items():
@@ -684,3 +717,32 @@ def _get_channels(timeline: Timeline) -> Dict[int, List[Acquisition]]:
                 "and clock, which the clusters' sequencers cannot tell apart"
             )
     return channels
+
+
+def _get_acquisition_indices(
+    acquisition: Acquisition, indices: Mapping[tuple, AcquisitionIndices]
+) -> np.ndarray:
+    """Gets the acquisition index of each iteration of the acquisition's played loops, in
+    the order of the iterations, the outermost loop's slowest: qblox-scheduler numbers an
+    acquisition's indices over its appending loops, outermost first
+
+    Raises:
+        ValueError: qblox-scheduler numbered no acquisition {label}
+    """
+    numbered = indices.get(acquisition.label)
+    if numbered is None or len(numbered.loop_bin_modes) != len(acquisition.loops):
+        raise ValueError(f"qblox-scheduler numbered no acquisition {acquisition.label}")
+    positions = np.zeros(1, int)
+    for loop, bin_mode in zip(acquisition.loops, numbered.loop_bin_modes):
+        iterations = (
+            np.arange(loop.repetitions)
+            if loop.iteration is None
+            else np.array([loop.iteration])
+        )
+        if bin_mode == BinMode.APPEND:
+            positions = (
+                positions[:, np.newaxis] * loop.repetitions + iterations
+            ).ravel()
+        else:
+            positions = np.repeat(positions, len(iterations))
+    return np.asarray(numbered.acq_index)[positions]

@@ -9,6 +9,9 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ### Changed
 
+- Changed the scheduler from quantify-scheduler, which is no longer maintained, to qblox-scheduler 1.0.0b6. The quantify
+  config's `config_type` is now `"QbloxHardwareCompilationConfig"`; quantify-scheduler's import path of it still loads,
+  with a deprecation warning
 - Updated the dependencies with known vulnerabilities, among them cryptography 50, PyJWT 2.15, Starlette 1 and Pillow 13;
   the OpenAPI spec's `ValidationError` now also lists the `input` and `ctx` that FastAPI describes
 
