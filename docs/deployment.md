@@ -136,5 +136,10 @@ The wheel that `uv tool install` installs runs the same `bcc` with no service ar
 `utils/sql_db.py` points Alembic at. `tests/test_packaging.py` builds the wheel and runs it
 outside the checkout.
 
+The packages leave out the windows, notebooks and plots that qblox-scheduler and qcodes
+install, some 400 MB. qblox-scheduler imports some of them all the same, which the modules in
+`pkg/stand-ins/` answer, raising an error if one is used. An update of it that imports another
+fails `tests/test_packaging.py`, and needs its name there.
+
 CI builds both packages on every `v*` tag, installs each, smoke-tests a device on clusters
 and a simulated one, and attaches them to the release.
