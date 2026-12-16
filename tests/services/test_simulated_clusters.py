@@ -158,7 +158,8 @@ def test_a_chips_recalibration_runs_the_tuner_in_its_real_mode_on_the_chip(
         assert component.chip is executor._chip
 
     mocker.patch(
-        "libs.quantum_executor.quantify.executor.recalibrate", side_effect=recalibrate
+        "libs.quantum_executor.quantify.calibrators.tuner.recalibrate",
+        side_effect=recalibrate,
     )
 
     executor.recalibrate()

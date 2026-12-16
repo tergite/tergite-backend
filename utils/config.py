@@ -69,6 +69,9 @@ class DeviceSettings(BaseSettings):
 
     backend_settings: str = str(_ROOT_PATH / "backend_config.toml")
     calibration_seed: str = str(_ROOT_PATH / "calibration.seed.toml")
+    # what recalibrates the device: tuner, bragi, each installed by the backend's extra of
+    # its name, or none
+    calibrator: Literal["tuner", "bragi", "none"] = "tuner"
     calibration_node_config_file: Path = _ROOT_PATH / "node_config.calib.toml"
     calibration_device_config_file: Path = _ROOT_PATH / "device_config.calib.toml"
     calibration_spi_config_file: Path = _ROOT_PATH / "spi_config.calib.toml"

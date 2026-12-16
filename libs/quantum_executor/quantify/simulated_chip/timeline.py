@@ -23,6 +23,7 @@ from bisect import bisect_right
 from dataclasses import dataclass, field
 from typing import (
     Any,
+    Collection,
     Dict,
     Hashable,
     Iterator,
@@ -160,10 +161,14 @@ class Clocks:
     as the clusters' oscillators keep them: phase continuous across a change of frequency,
     from 0 at the start of each repetition"""
 
-    def __init__(self, timeline: Timeline) -> None:
+    def __init__(
+        self, timeline: Timeline, behind_elements: Collection[str] = ()
+    ) -> None:
         """
         Args:
             timeline: the timeline whose clocks these are
+            behind_elements: the transmons whose clocks a positive phase shift moves
+                behind, not ahead as Qblox documents
         """
         self._starts: Dict[str, List[int]] = {}
         # each change's sample, phase then and frequency after it
@@ -178,7 +183,9 @@ class Clocks:
             phase = _get_phase(phase, frequency, change.start - start)
             if change.is_reset:
                 phase = 0.0
-            phase = (phase + change.phase_shift) % 1.0
+            is_behind = change.clock.split(".")[0] in behind_elements
+            shift = -change.phase_shift if is_behind else change.phase_shift
+            phase = (phase + shift) % 1.0
             if change.is_frequency_set:
                 frequency = (
                     timeline.frequencies[change.clock]
@@ -405,9 +412,7 @@ def _add_pulse_info(
     elif info.get("reset_clock_phase"):
         timeline.clock_changes.append(ClockChange(start, clock, is_reset=True))
     elif "phase_shift" in info:
-        # a shift turns the carrier back, so that it turns later pulses' axes the other
-        # way from their own phase, as a virtual Z of the gates does
-        shift = -info["phase_shift"] / 360
+        shift = info["phase_shift"] / 360
         timeline.clock_changes.append(ClockChange(start, clock, phase_shift=shift))
     elif "clock_freq_new" in info:
         timeline.clock_changes.append(

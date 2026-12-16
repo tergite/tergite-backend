@@ -61,7 +61,7 @@ def get_circuit_schedule(
     edge_names: Collection[str],
     calibrated_elements: Collection[str],
     frames: Optional[DeviceFrames] = None,
-    mirrored_elements: Collection[str] = (),
+    ahead_elements: Collection[str] = (),
 ) -> TimeableSchedule:
     """Gets the gate-level schedule of the circuit, for the device's transmons: its gates'
     operations in order, each marked with the transmons and classical bits it holds, which
@@ -79,9 +79,9 @@ def get_circuit_schedule(
         edge_names: the names of the device's edges, each {parent}_{child}
         calibrated_elements: the names of the transmons the device has calibrated
         frames: the device's frames, which pulse-level blocks play on; none if it plays none
-        mirrored_elements: the transmons whose drives turn phases the other way, as
-            get_mirrored_elements gives them, on which the gates' and blocks' phases are
-            negated
+        ahead_elements: the transmons whose carrier a positive phase shift moves ahead,
+            as get_ahead_elements gives them, on which the gates' and blocks' phase shifts
+            are negated
 
     Returns:
         the schedule of the circuit, repeated for each shot
@@ -112,7 +112,7 @@ def get_circuit_schedule(
             calibrated_elements,
             frames,
             frequencies,
-            mirrored_elements,
+            ahead_elements,
         )
         for operation in operations:
             mark_holds(schedule.add(operation), holds)
@@ -191,10 +191,11 @@ def _get_operations(
     calibrated_elements: Collection[str],
     frames: Optional[DeviceFrames],
     frequencies: Dict[gates.Frame, float],
-    mirrored_elements: Collection[str],
+    ahead_elements: Collection[str],
 ) -> List[Operation | TimeableSchedule]:
     """Gets the quantify operations of a native gate, in order; none for a delay of no
-    duration. A rotation's phase on a mirrored transmon is negated
+    duration. A virtual Z is a positive phase shift, but a negative one on a transmon whose
+    carrier that moves ahead
 
     Raises:
         UnsupportedCircuitError: qubits {a} and {b} have no coupler
@@ -204,7 +205,7 @@ def _get_operations(
     if isinstance(gate, gates.PulseBlock):
         return [
             _get_pulse_schedule(
-                gate, native_config, frames, frequencies, mirrored_elements
+                gate, native_config, frames, frequencies, ahead_elements
             )
         ]
     if isinstance(gate, gates.Delay):
@@ -222,7 +223,7 @@ def _get_operations(
     element = element_names[gate.qubit]
     if element not in calibrated_elements:
         raise UnsupportedCircuitError(f"qubit {element} is not calibrated")
-    sign = -1 if element in mirrored_elements else 1
+    sign = -1 if element in ahead_elements else 1
     if isinstance(gate, gates.Measure):
         return [_get_measure(gate, element, native_config)]
     if isinstance(gate, gates.Reset):
@@ -231,7 +232,7 @@ def _get_operations(
         return [
             Rxy(
                 theta=math.degrees(gate.theta),
-                phi=sign * math.degrees(gate.phi),
+                phi=math.degrees(gate.phi),
                 qubit=element,
             )
         ]
@@ -247,12 +248,13 @@ def _get_pulse_schedule(
     native_config: NativeQobjConfig,
     frames: Optional[DeviceFrames],
     frequencies: Dict[gates.Frame, float],
-    mirrored_elements: Collection[str],
+    ahead_elements: Collection[str],
 ) -> TimeableSchedule:
     """Gets the schedule of a pulse-level block, each frame's operations one after the
     other from its start, on the Qblox time grid; a phase or frequency update takes a grid
     interval, as a sequencer takes one at a time. The frequencies of the frames changed so
-    far are updated, and a mirrored transmon's drive frame turns its phases the other way
+    far are updated, and a phase shift on the drive of a transmon whose carrier it moves
+    ahead is negated, as that of a virtual Z is
 
     Raises:
         UnsupportedCircuitError: frame {name} is not one of the device's: {names}
@@ -269,7 +271,7 @@ def _get_pulse_schedule(
         if op.frame.kind == "coupler":
             _add_coupler_clock(schedule, op.frame, frames)
         for operation, duration in _get_frame_operations(
-            op, native_config, frames, frequencies, mirrored_elements
+            op, native_config, frames, frequencies, ahead_elements
         ):
             at = cursors.get(op.frame, 0.0)
             if operation is not None:
@@ -319,7 +321,7 @@ def _get_frame_operations(
     native_config: NativeQobjConfig,
     frames: Optional[DeviceFrames],
     frequencies: Dict[gates.Frame, float],
-    mirrored_elements: Collection[str],
+    ahead_elements: Collection[str],
 ) -> List[Tuple[Optional[Operation], float]]:
     """Gets the quantify operations of a pulse operation on a frame, each with the time it
     takes of the frame, none for a wait; a frequency changed is kept in the frequencies
@@ -332,9 +334,7 @@ def _get_frame_operations(
     if isinstance(op, gates.Play):
         pulse = _get_numerical_pulse(op, port, clock, frames.dt)
         return [(pulse, len(op.samples) * frames.dt)]
-    sign = -1 if _is_mirrored(op.frame, mirrored_elements) else 1
-    # a played envelope is not conjugated on a mirrored drive: a gate's is not either,
-    # its motzoi calibrated as it plays
+    sign = -1 if _is_ahead(op.frame, ahead_elements) else 1
     if isinstance(op, gates.ShiftPhase):
         shift = ShiftClockPhase(phase_shift=sign * math.degrees(op.phase), clock=clock)
         return [(shift, QBLOX_TIMEGRID_INTERVAL)]
@@ -405,9 +405,9 @@ def _get_frame_frequency(frame: gates.Frame, frames: Optional[DeviceFrames]) -> 
     return frames.frequencies[frame.name]
 
 
-def _is_mirrored(frame: gates.Frame, mirrored_elements: Collection[str]) -> bool:
-    """Whether the frame is the drive of a mirrored transmon"""
-    return frame.kind == "drive" and _get_element(frame) in mirrored_elements
+def _is_ahead(frame: gates.Frame, ahead_elements: Collection[str]) -> bool:
+    """Whether the frame is the drive of a transmon whose carrier a shift moves ahead"""
+    return frame.kind == "drive" and _get_element(frame) in ahead_elements
 
 
 def _get_element(frame: gates.Frame) -> str:

@@ -466,20 +466,25 @@ def test_the_published_frames_are_those_a_job_plays_on(
     assert "q12_q14_coupler" not in by_name
 
 
-def test_a_transmon_whose_drive_lo_sits_below_its_frequency_is_mirrored(
+def test_a_phase_shift_moves_a_carrier_ahead_whose_lo_sits_below_it_or_as_configured(
     calibrated_device,
 ):
     """The gate-level seed's q14 is driven at 4.7 GHz, above the dummy clusters' LO of
     4.644 GHz; q12 and q13 below theirs"""
-    from libs.quantum_executor.quantify.device import get_mirrored_elements
+    from libs.quantum_executor.quantify.device import get_ahead_elements
 
     hardware_config = _get_hardware_config()
+    configured = {"q12": "ahead", "q14": "behind"}
 
-    assert get_mirrored_elements(calibrated_device, hardware_config) == {"q14"}
-    assert get_mirrored_elements(calibrated_device, None) == set()
+    assert get_ahead_elements(calibrated_device, hardware_config, {}) == {"q14"}
+    assert get_ahead_elements(calibrated_device, None, {}) == set()
+    for config in (hardware_config, None):
+        assert get_ahead_elements(calibrated_device, config, configured) == {"q12"}
 
 
-def test_a_mirrored_transmons_rotations_turn_the_other_way(quantum_device):
+def test_a_virtual_z_is_a_negative_shift_where_a_shift_moves_the_carrier_ahead(
+    quantum_device,
+):
     circuit = _get_circuit(
         [
             gates.Rz(0, 0.3),
@@ -489,19 +494,21 @@ def test_a_mirrored_transmons_rotations_turn_the_other_way(quantum_device):
         ]
     )
 
-    schedule = _get_schedule(quantum_device, circuit, mirrored_elements={"q12"})
+    schedule = _get_schedule(quantum_device, circuit, ahead_elements={"q12"})
 
     q12_rz, q12_rxy, q13_rz, q13_rxy = [
         operation.data["gate_info"] for operation in _get_gate_operations(schedule)
     ]
     assert q12_rz["theta"] % 360 == pytest.approx(-math.degrees(0.3) % 360)
-    assert q12_rxy["phi"] % 360 == pytest.approx(-math.degrees(0.4) % 360)
+    assert q12_rxy["phi"] % 360 == pytest.approx(math.degrees(0.4))
     assert q12_rxy["theta"] == pytest.approx(90.0)
     assert q13_rz["theta"] % 360 == pytest.approx(math.degrees(0.3))
     assert q13_rxy["phi"] % 360 == pytest.approx(math.degrees(0.4))
 
 
-def test_a_cal_blocks_phases_turn_the_other_way_on_a_mirrored_drive(calibrated_device):
+def test_a_cal_blocks_shifts_are_negated_where_they_move_the_carrier_ahead(
+    calibrated_device,
+):
     block = gates.PulseBlock(
         operations=(
             gates.ShiftPhase(frame=_DRIVE, phase=0.5),
@@ -511,7 +518,7 @@ def test_a_cal_blocks_phases_turn_the_other_way_on_a_mirrored_drive(calibrated_d
     )
     circuit = _get_circuit([block])
 
-    schedule = _get_schedule(calibrated_device, circuit, mirrored_elements={"q12"})
+    schedule = _get_schedule(calibrated_device, circuit, ahead_elements={"q12"})
 
     got = [
         (info["clock"], info["phase_shift"])
@@ -526,31 +533,31 @@ def test_a_cal_blocks_phases_turn_the_other_way_on_a_mirrored_drive(calibrated_d
     ]
 
 
-@pytest.mark.parametrize("is_q13_mirrored", [False, True])
+@pytest.mark.parametrize("is_q13_ahead", [False, True])
 @pytest.mark.parametrize(
     "statement",
     ["x $1;", "sx $1;", "rz(0.3) $1;", "cz $0, $1;", "cz $1, $0;", "cz $0, $2;"],
 )
 def test_a_published_defcal_plays_what_its_gate_plays(
-    calibrated_device, calibrated_backend_config, statement, is_q13_mirrored
+    calibrated_device, calibrated_backend_config, statement, is_q13_ahead
 ):
-    """Also on a mirrored drive, whose cal blocks' phases turn the other way, as its
-    gates' do, though not the CZ's calibrated phase corrections"""
+    """Also where a shift moves the carrier ahead, whose gates' and cal blocks' shifts are
+    negated, though not the CZ's calibrated phase corrections"""
     from libs.quantum_executor.quantify.defcals import get_pulse_calibration
-    from libs.quantum_executor.quantify.device import get_mirrored_elements
+    from libs.quantum_executor.quantify.device import get_ahead_elements
 
     hardware_config = None
-    if is_q13_mirrored:
+    if is_q13_ahead:
         hardware_config = _get_hardware_config(lo_frequencies={"q13": 5.0e9})
-    mirrored_elements = get_mirrored_elements(calibrated_device, hardware_config)
+    ahead_elements = get_ahead_elements(calibrated_device, hardware_config, {})
     _, defcals = get_pulse_calibration(calibrated_backend_config, hardware_config)
     programs = "\n".join(defcal.program for defcal in defcals)
 
-    by_gate = _get_played(calibrated_device, _translate(statement), mirrored_elements)
+    by_gate = _get_played(calibrated_device, _translate(statement), ahead_elements)
     by_defcal = _get_played(
         calibrated_device,
         _translate(f'defcalgrammar "openpulse";\n{programs}\n{statement}'),
-        mirrored_elements,
+        ahead_elements,
     )
 
     assert by_gate
@@ -645,10 +652,10 @@ def _get_gate_operations(schedule) -> List[Any]:
 def _get_schedule(
     quantum_device,
     circuit: gates.NativeCircuit,
-    mirrored_elements: Collection[str] = (),
+    ahead_elements: Collection[str] = (),
 ) -> Any:
     """Gets the circuit's schedule, its pulse-level blocks on the device's frames, the
-    mirrored transmons' phases turning the other way"""
+    phase shifts negated on the transmons whose carrier they move ahead"""
     from libs.quantum_executor.quantify.circuits import (
         DeviceFrames,
         get_circuit_schedule,
@@ -661,7 +668,7 @@ def _get_schedule(
         _NATIVE_CONFIG,
         **_get_kwargs(quantum_device),
         frames=frames,
-        mirrored_elements=mirrored_elements,
+        ahead_elements=ahead_elements,
     )
 
 
@@ -691,7 +698,7 @@ def _translate(statements: str) -> gates.NativeCircuit:
 def _get_played(
     quantum_device,
     circuit: gates.NativeCircuit,
-    mirrored_elements: Collection[str] = (),
+    ahead_elements: Collection[str] = (),
 ) -> List[Any]:
     """Gets what the circuit's compiled schedule plays, in time order: each waveform's
     samples and each phase shift, with the nanosecond it starts at and its port, or its
@@ -700,7 +707,7 @@ def _get_played(
     from qblox_scheduler.helpers.waveforms import get_waveform
 
     compiled = SerialCompiler("test").compile(
-        _get_schedule(quantum_device, circuit, mirrored_elements),
+        _get_schedule(quantum_device, circuit, ahead_elements),
         config=get_compilation_config(quantum_device),
     )
     played = []

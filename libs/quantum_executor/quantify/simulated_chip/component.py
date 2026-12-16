@@ -11,7 +11,7 @@
 # that they have been altered from the originals.
 """The component of a dummy cluster whose acquisitions are a simulated chip's"""
 
-from typing import Any, Dict, Hashable, List, Mapping, Tuple, Union
+from typing import Any, Dict, Hashable, List, Mapping, Optional, Tuple, Union
 
 from qblox_instruments import Cluster, DummyBinnedAcquisitionData
 from qblox_scheduler.backends.qblox.qblox_acq_index_manager import (
@@ -44,11 +44,12 @@ class SimulatingClusterComponent(ClusterComponent):
         whose constructor takes the instrument alone"""
         return super().__new__(cls, instrument)
 
-    def __init__(self, instrument: Cluster, chip: SimulatedChip) -> None:
+    def __init__(self, instrument: Cluster, chip: Optional[SimulatedChip]) -> None:
         """
         Args:
             instrument: the dummy cluster
-            chip: the chip its schedules play on
+            chip: the chip its schedules play on; none plays them on no chip, as while
+                a calibrator plays them on its own
         """
         super().__init__(instrument)
         self.chip = chip
@@ -69,6 +70,8 @@ class SimulatingClusterComponent(ClusterComponent):
                 cannot play
         """
         super().prepare(options)
+        if self.chip is None:
+            return
         acquired = self.chip.run(_get_prepared_schedule(self.instrument.name, options))
         bins = {
             channel: dict(

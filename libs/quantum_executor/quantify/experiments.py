@@ -26,10 +26,10 @@ from ..base.quantum_job import get_experiment_name
 from ..base.quantum_job.dtos import NativeQobjConfig
 from .circuits import DeviceFrames, get_circuit_schedule
 from .device import (
+    get_ahead_elements,
     get_edge_names,
     get_element_name,
     get_frame_frequencies,
-    get_mirrored_elements,
 )
 from .scheduling import get_compilation_config
 
@@ -62,7 +62,11 @@ def get_circuit_experiments(
     element_names = [get_element_name(qubit_id) for qubit_id in qubit_ids]
     edge_names = get_edge_names(device)
     frames = DeviceFrames(dt=dt, frequencies=get_frame_frequencies(device))
-    mirrored_elements = get_mirrored_elements(device, device.hardware_config)
+    ahead_elements = get_ahead_elements(
+        device,
+        device.hardware_config,
+        backend_config.device_config.phase_directions,
+    )
     compilation_config = get_compilation_config(device)
 
     experiments = []
@@ -80,7 +84,7 @@ def get_circuit_experiments(
             edge_names=edge_names,
             calibrated_elements=list(device.elements),
             frames=frames,
-            mirrored_elements=mirrored_elements,
+            ahead_elements=ahead_elements,
         )
         compiled = compiler.compile(schedule, config=compilation_config)
         experiments.append(

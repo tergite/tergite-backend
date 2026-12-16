@@ -114,7 +114,7 @@ def test_a_recalibration_starts_from_the_tuners_results_of_the_last(
         return session, data
 
     mocker.patch(
-        "libs.quantum_executor.quantify.utils.calibration.run_node",
+        "libs.quantum_executor.quantify.calibrators.tuner.run_node",
         side_effect=run_node,
     )
     results_file = Path(quantify_seed_file).with_suffix(".tuner.json")
@@ -375,6 +375,27 @@ def test_failed_recalibration_schedules_the_next(client, worker):
         assert upcoming.status == "scheduled"
 
 
+@pytest.mark.timeout(30)
+@pytest.mark.parametrize("client, worker", CLIENT_AND_WORKER_TUPLES)
+def test_a_recalibration_that_swallows_errors_still_stops_at_its_time_limit(
+    client, worker
+):
+    """As a calibration's fits catch every Exception, a TimeoutError among them"""
+    with client as client:
+        set_worker_settings(worker, max_recalibration_queue_time=1)
+        set_worker_executor(
+            worker, Mock(recalibrate=Mock(side_effect=_run_swallowing_errors))
+        )
+        started_at = time.monotonic()
+
+        worker.run(is_burst=True, max_jobs=1)
+
+        [failed, _] = get_recalibrations()
+        assert time.monotonic() - started_at < 5
+        assert failed.status == "failed"
+        assert "took longer than 1 seconds" in failed.error
+
+
 @pytest.mark.parametrize("client, worker", CLIENT_AND_WORKER_TUPLES)
 @pytest.mark.parametrize(
     "recalibrations_ttl, expected_kept", [(0, [1, 2]), (3600, [0, 1, 2])]
@@ -485,3 +506,12 @@ def _to_aware(value: datetime) -> datetime:
 
 def _to_info_str(value: datetime) -> str:
     return get_timestamp_str(_to_aware(value), timespec="microseconds")
+
+
+def _run_swallowing_errors(**_) -> None:
+    """Runs until stopped by something other than an Exception"""
+    while True:
+        try:
+            time.sleep(0.05)
+        except Exception:
+            pass

@@ -22,6 +22,9 @@ dtm = 1e-9
 max_clbits = 1024
 
 [device_config]
+# where a positive phase shift moves each qubit's drive carrier, "ahead" or "behind"; a qubit
+# left out is ahead if its drive's LO sits below its frequency; see docs/configuration.md
+phase_directions = { q14 = "ahead" }
 discriminators = [ "lda" ]
 qubit_ids = [ "q12", "q13", "q14" ]
 # the qubits measured together, by their indices in qubit_ids
@@ -29,8 +32,6 @@ meas_map = [ [ 0, 1, 2 ] ]
 coordinates = [ [ 0, 0 ], [ 1, 0 ], [ 2, 0 ] ]
 # the couplers whose CZ duration a recalibration keeps, by the qubits they couple
 fixed_duration_couplers = [ "q12_q13" ]
-# the qubits that have their phases reversed on couplers
-reverse_phase_qubits = [ "q14" ]
 
 qubit_parameters = [
   "id",

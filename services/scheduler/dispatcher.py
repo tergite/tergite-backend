@@ -27,7 +27,7 @@ import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-from typing import Any, Callable, Iterator, NoReturn, Optional
+from typing import Any, Callable, Iterator, NoReturn, Optional, Type
 
 from filelock import Timeout as FileLockTimeout
 from sqlalchemy import Engine
@@ -36,7 +36,7 @@ from sqlmodel.sql.expression import SelectOfScalar
 
 from libs.queues.dtos import Job, JobStatus, Stage
 from utils.datetime import get_utc_now, to_utc
-from utils.exc import ItemNotFoundError, PostProcessingError
+from utils.exc import ItemNotFoundError, PostProcessingError, TimeLimitReached
 from utils.sql_db import open_immediate_session
 
 from ..booking import Booking, get_active_booking, get_next_booking
@@ -456,9 +456,10 @@ def run_due_recalibration(
             device.settings.max_recalibration_queue_time,
             device=device,
             deadline=deadline,
+            error=TimeLimitReached,
         ):
             recalibrate(device)
-    except Exception as exp:
+    except (Exception, TimeLimitReached) as exp:
         logging.error(f"recalibration failed: {exp}")
         status, error = RecalibrationStatus.FAILED, f"{exp!r}"
     _record_recalibration_end(
@@ -912,11 +913,13 @@ def _raise_after(
     seconds: float,
     device: DeviceResources,
     deadline: Optional[WorkerDeadline] = None,
+    error: Type[BaseException] = TimeoutError,
 ) -> Iterator[None]:
-    """Raises TimeoutError in the block once it has run the seconds, from the main thread only,
-    which alone receives signals; 0 seconds are no limit. It sets the worker's deadline past
-    them by MSS's response timeout, for telling MSS of the step, and a margin, in case the
-    block is stuck where the signal's handler cannot run."""
+    """Raises the error, TimeoutError by default, in the block once it has run the
+    seconds, from the main thread only, which alone receives signals; 0 seconds are no
+    limit. It sets the worker's deadline past them by MSS's response timeout, for telling
+    MSS of the step, and a margin, in case the block is stuck where the signal's handler
+    cannot run."""
     if deadline is not None:
         deadline.set_in(
             seconds + device.settings.mss_response_timeout + _DEADLINE_MARGIN_SECONDS
@@ -928,7 +931,7 @@ def _raise_after(
         return
 
     def raise_timeout(*_: Any) -> NoReturn:
-        raise TimeoutError(f"took longer than {seconds} seconds")
+        raise error(f"took longer than {seconds} seconds")
 
     previous_handler = signal.signal(signal.SIGALRM, raise_timeout)
     signal.setitimer(signal.ITIMER_REAL, seconds)

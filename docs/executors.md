@@ -118,9 +118,11 @@ the gate compiled on the device and written out as samples, delays and phase shi
 that copies one plays exactly what the gate plays. `measure` is not published, as jobs may
 not define it.
 
-**Drives whose LO sits below the qubit.** The clusters turn phases the other way on such a
-drive. The executor negates `Rz` angles, `Rxy` axes and a `cal` block's phase shifts on that
-drive (`get_mirrored_elements`), and the published `defcal`s carry the negated phase shifts.
+**Phase directions.** A phase shift moves a drive's carrier ahead or behind, as the device
+config's [`phase_directions`](configuration.md#phase-directions) says. Where it is ahead
+(`get_ahead_elements`), the executor negates the shifts of `Rz` and of a `cal` block, and the
+published `defcal`s carry the negated shifts. A CZ's phase corrections are not negated: the
+calibration keeps them as the shifts to play, which the calibrator, told the directions, finds.
 
 ## Checking a device's configs
 
@@ -160,6 +162,9 @@ clusters, using the tuner's real-cluster mode (its dummy mode would fake each no
 acquisitions). While the tuner runs, `simulated_chip/tuner.py` swaps the `Cluster` and
 `ClusterComponent` that the tuner imports for the dummy cluster and the simulating component.
 A test fails if the tuner stops connecting through them.
+
+**Phase directions.** Each qubit of the chip has its own true `phase_direction`, by default
+that of its LO, as for a device's.
 
 ## Adding an executor
 

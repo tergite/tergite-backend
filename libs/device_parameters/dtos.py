@@ -14,6 +14,8 @@
 # copyright notice, and modified files need to carry a notice indicating
 # that they have been altered from the originals.
 import copy
+import logging
+import math
 from contextlib import suppress
 from functools import cached_property
 from os import PathLike
@@ -34,7 +36,6 @@ from typing import (
     Union,
 )
 
-import numpy as np
 import toml
 from pydantic import (
     BaseModel,
@@ -51,7 +52,6 @@ from .utils import attach_units_many
 
 if TYPE_CHECKING:
     from tergite_tuner import CalibrationResults
-    from tergite_tuner.export import CouplerResults
 
 _CalibValueType = TypeVar("_CalibValueType", int, float, str)
 _DOWNCONVERT_FREQUENCY = 4.4e9
@@ -60,6 +60,10 @@ _DOWNCONVERT_FREQUENCY = 4.4e9
 GATE_LEVEL_BASIS_GATES = ("rz", "sx", "x", "rx", "measure", "reset", "delay")
 # what a frame plays on: a qubit's drive or readout line, or a coupler's flux line
 FrameKind = Literal["drive", "readout", "coupler"]
+# where a positive phase shift moves a qubit's drive carrier
+PhaseDirection = Literal["ahead", "behind"]
+
+_logger = logging.getLogger(__name__)
 
 
 class Device(BaseModel):
@@ -479,7 +483,6 @@ class CouplerCalibration(BaseModel):
         cls,
         calib_results: "CalibrationResults",
         name_id_map: Dict[str, int],
-        reverse_phase_qubits: Tuple[str, ...] = (),
         coupler_roles: Optional[Dict[str, Tuple[str, str]]] = None,
         **kwargs,
     ) -> List["CouplerCalibration"]:
@@ -489,8 +492,6 @@ class CouplerCalibration(BaseModel):
             calib_results: the calibration results
             name_id_map: the map for the names of couplers
                     in calibration to their index in BCC
-            reverse_phase_qubits: the qubits that have the reverse phase of what
-                they should have phase on the couplers
             coupler_roles: each coupler's control and target qubits, by its name, as
                 tergite-tuner's device config gives them; a coupler without them takes
                 the order of its name
@@ -512,10 +513,6 @@ class CouplerCalibration(BaseModel):
             control_qubit, target_qubit = (coupler_roles or {}).get(
                 coupler, coupler.split("_")
             )
-            control_phase, target_phase = _get_local_phases(
-                (control_qubit, target_qubit), item, reverse_phase_qubits
-            )
-
             results.append(
                 CouplerCalibration(
                     id=bcc_coupler_idx,
@@ -535,10 +532,10 @@ class CouplerCalibration(BaseModel):
                         item.cz_pulse_duration, unit="s"
                     ),
                     control_rz_lambda=CalibrationValue.from_scalar(
-                        control_phase, unit="rad"
+                        math.radians(item.cz_dynamic_control), unit="rad"
                     ),
                     target_rz_lambda=CalibrationValue.from_scalar(
-                        target_phase, unit="rad"
+                        math.radians(item.cz_dynamic_target), unit="rad"
                     ),
                     pulse_type=CalibrationValue.from_scalar("wacqt_cz"),
                 )
@@ -656,7 +653,6 @@ class DeviceCalibration(BaseModel):
         cls,
         calib_results: "CalibrationResults",
         name_id_map: Dict[str, int],
-        reverse_phase_qubits: Tuple[str, ...] = (),
         coupler_roles: Optional[Dict[str, Tuple[str, str]]] = None,
         **kwargs: Any,
     ) -> "DeviceCalibration":
@@ -666,7 +662,6 @@ class DeviceCalibration(BaseModel):
             calib_results: the calibration results
             name_id_map: the map for the names of couplers/qubits
                     in calibration calib_results to their identifier in BCC
-            reverse_phase_qubits: the qubits that have their phases reversed on couplers
             coupler_roles: each coupler's control and target qubits, by its name, as
                 tergite-tuner's device config gives them
             kwargs: extra args like:
@@ -686,7 +681,6 @@ class DeviceCalibration(BaseModel):
             couplers=CouplerCalibration.from_calib_results(
                 calib_results,
                 name_id_map=name_id_map,
-                reverse_phase_qubits=reverse_phase_qubits,
                 coupler_roles=coupler_roles,
             ),
             discriminators={
@@ -757,7 +751,54 @@ class _BackendDeviceConfig(BaseModel):
     coupler_parameters: List[str] = []
     discriminator_parameters: Dict[str, List[str]] = {}
     fixed_duration_couplers: Tuple[str, ...] = ()
-    reverse_phase_qubits: Tuple[str, ...] = ()
+    # where a positive phase shift moves each qubit's drive carrier, by the qubit's id; a
+    # qubit left out is ahead if its drive's LO sits below its frequency, and else behind
+    phase_directions: Dict[str, PhaseDirection] = {}
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_reverse_phase_qubits(cls, data: Any) -> Any:
+        """Takes the qubits of the deprecated reverse_phase_qubits to be ahead, where
+        phase_directions does not say
+
+        Args:
+            data: the raw device config
+
+        Returns:
+            the device config without reverse_phase_qubits
+        """
+        if not isinstance(data, dict) or "reverse_phase_qubits" not in data:
+            return data
+        data = dict(data)
+        reversed_qubits = [
+            qubit
+            for qubit in data.pop("reverse_phase_qubits")
+            if qubit in data.get("qubit_ids", [])
+        ]
+        if reversed_qubits:
+            _logger.warning(
+                "reverse_phase_qubits is deprecated: use phase_directions, with each of "
+                f'{reversed_qubits} "ahead"'
+            )
+        data["phase_directions"] = {
+            **dict.fromkeys(reversed_qubits, "ahead"),
+            **data.get("phase_directions", {}),
+        }
+        return data
+
+    @model_validator(mode="after")
+    def check_phase_directions(self) -> Self:
+        """Requires the qubits given a phase direction to be the device's
+
+        Raises:
+            ValueError: phase_directions names qubits {ids} the device lacks
+        """
+        unknown = sorted(set(self.phase_directions) - set(self.qubit_ids))
+        if unknown:
+            raise ValueError(
+                f"phase_directions names qubits {unknown} the device lacks"
+            )
+        return self
 
     @property
     def qubit_numbers(self) -> List[int]:
@@ -839,6 +880,9 @@ class ChipQubit(BaseModel):
     rabi_frequency: _Positive
     t1: _Positive
     t2: _Positive
+    # where a positive phase shift moves its drive's carrier; as for a device's qubit, by
+    # its drive's LO if left out
+    phase_direction: Optional[PhaseDirection] = None
 
     @model_validator(mode="after")
     def check_t2(self) -> Self:
@@ -1037,33 +1081,6 @@ class BackendConfig(BaseModel):
         """Sets the name basing on the general config"""
         self.name = self.general_config.name
         return self
-
-
-def _get_local_phases(
-    roles: Tuple[str, str],
-    coupler_results: "CouplerResults",
-    reverse_phase_qubits: Tuple[str, ...],
-) -> Tuple[float, float]:
-    """Gets the phase corrections of a coupler's CZ in radians, from tergite-tuner's
-    results, negated for the qubits whose phase is the reverse of what it should be
-
-    Args:
-        roles: the coupler's control qubit and target qubit
-        coupler_results: the coupler's results from tergite-tuner
-        reverse_phase_qubits: the qubits that have the reverse of the phase they should
-            have on their couplers
-
-    Returns:
-        the control qubit's correction and the target qubit's
-    """
-    control_qubit, target_qubit = roles
-    control_phase = coupler_results.cz_dynamic_control
-    target_phase = coupler_results.cz_dynamic_target
-    if control_qubit in reverse_phase_qubits:
-        control_phase = -control_phase
-    if target_qubit in reverse_phase_qubits:
-        target_phase = -target_phase
-    return np.deg2rad(control_phase), np.deg2rad(target_phase)
 
 
 def _to_units(calibration: BaseModel) -> Dict[str, Any]:

@@ -17,11 +17,11 @@ pytest.importorskip("qblox_scheduler")
 
 from tergite_tuner.utils.types.enums import SPIMode
 
-from libs.quantum_executor.quantify.executor import (
-    _get_recalibration_cluster,
+from libs.quantum_executor.quantify.calibrators.tuner import (
+    _get_coupler_roles,
     _get_spi_options,
 )
-from libs.quantum_executor.quantify.utils.calibration import _get_coupler_roles
+from libs.quantum_executor.quantify.executor import _get_recalibration_cluster
 from libs.quantum_executor.quantify.utils.config import QuantifyMetadata
 from tests.utils.env import TEST_CALIBRATION_DEVICE_CONFIG_FILE
 from tests.utils.fixtures import get_fixture_path

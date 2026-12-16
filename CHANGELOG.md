@@ -7,8 +7,18 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+### Added
+
+- Added the `bragi` extra and `BCC_CALIBRATOR="bragi"`, which recalibrates the device with bragi-quantum on its own
+  cluster and quantum device, from the tuner's device and SPI configs
+- Added `phase_directions` to the device config, where a phase shift moves each qubit's carrier, `"ahead"` or
+  `"behind"`, which jobs and tergite-tuner follow; it was fixed by the side the drive's LO sits on, and replaces
+  `reverse_phase_qubits`, which still loads with a deprecation warning
+
 ### Changed
 
+- Changed tergite-tuner from a dependency to the `tuner` extra, `pip install "tergite-backend[tuner]"`, and added the
+  `BCC_CALIBRATOR` setting, `tuner` by default or `none`; a device whose calibrator is not installed refuses to start
 - Changed the scheduler from quantify-scheduler, which is no longer maintained, to qblox-scheduler 1.0.0b6. The quantify
   config's `config_type` is now `"QbloxHardwareCompilationConfig"`; quantify-scheduler's import path of it still loads,
   with a deprecation warning
@@ -19,6 +29,11 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 - Fixed every recalibration after a device's first failing: the tuner's results it starts from were kept with a null for
   each value the tuner had not set, which replaced its device config's, such as the readout's durations
+- Fixed `reverse_phase_qubits` having no effect on a recalibration with tergite-tuner, whose CZ phase corrections were
+  negated by the tuner and again by the backend; recalibrate the couplers of such a device
+- Fixed `ry`, `y` and `h` turning about the wrong axis after an `rz` on a qubit whose drive LO sits below its frequency
+- Fixed a recalibration running on past `BCC_MAX_RECALIBRATION_QUEUE_TIME` when its calibrator caught the time limit's
+  error, as a calibration's fits catch every `Exception`
 
 ## [2026.12.0-rc.1] - 2026-12-04
 

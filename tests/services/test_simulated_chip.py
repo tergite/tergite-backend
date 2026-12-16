@@ -31,6 +31,7 @@ from qblox_scheduler.resources import ClockResource
 from qblox_scheduler.schedules import TimeableSchedule
 from qblox_scheduler.waveforms import soft_square
 
+from libs.device_parameters.dtos import ChipConfig
 from libs.quantum_executor.quantify.simulated_chip.coupler import (
     DOWNCONVERSION_FREQUENCY,
     PAIR_STATES,
@@ -158,16 +159,42 @@ def test_a_pulses_phase_advance_undoes_its_clocks_detuning(device, chip):
     assert _get_excited(device, chip, schedule) == pytest.approx(1.0, abs=0.03)
 
 
-def test_a_clocks_phase_shift_turns_later_pulses_against_their_phase(device, chip):
-    """As a virtual Z of quantify's gates does: Rz(90) then Rxy(90, 90) rotates about x"""
+@pytest.mark.parametrize("direction, phase", [("ahead", -90), ("behind", 90)])
+def test_a_clocks_phase_shift_turns_later_pulses_in_the_qubits_phase_direction(
+    device, direction, phase
+):
+    """A shift of 90 then Rxy(90, -90) is X90 where the shift moves the carrier ahead"""
     schedule = _get_schedule()
     schedule.add(SetClockFrequency(clock="q12.01", frequency=_QUBIT.frequency))
     schedule.add(X90("q12"))
     schedule.add(ShiftClockPhase(phase_shift=90, clock="q12.01"))
-    schedule.add(Rxy(90, 90, "q12"))
+    schedule.add(Rxy(90, phase, "q12"))
     schedule.add(Measure("q12"))
 
-    assert _get_excited(device, chip, schedule) == pytest.approx(1.0, abs=0.03)
+    chip = SimulatedChip(_get_chip(direction), np.random.default_rng(5))
+    excited = _get_excited(device, chip, schedule)
+
+    assert excited == pytest.approx(1.0, abs=0.03)
+
+
+@pytest.mark.parametrize("direction, sign", [("ahead", -1), ("behind", 1)])
+def test_a_clocks_phase_shift_undoes_its_detuning(device, direction, sign):
+    delay = 248e-9
+    turns = 0.25
+    detuning = turns / (delay + device.get_element("q12").rxy.duration)
+    schedule = _get_schedule()
+    schedule.add(
+        SetClockFrequency(clock="q12.01", frequency=_QUBIT.frequency + detuning)
+    )
+    schedule.add(X90("q12"))
+    schedule.add(ShiftClockPhase(phase_shift=sign * 360 * turns, clock="q12.01"))
+    schedule.add(X90("q12"), rel_time=delay)
+    schedule.add(Measure("q12"))
+
+    chip = SimulatedChip(_get_chip(direction), np.random.default_rng(5))
+    excited = _get_excited(device, chip, schedule)
+
+    assert excited == pytest.approx(1.0, abs=0.03)
 
 
 def test_an_excited_transmon_relaxes_at_its_t1(device, chip):
@@ -348,6 +375,12 @@ def test_a_couplers_dc_current_moves_its_transmons_if_the_chip_follows_its_spi_r
     moved = Coupler("q12_q13", _COUPLER, _get_coupled_qubits(), 1e-3).frequencies[0]
     assert abs(moved - _QUBIT.frequency) > 1e6
     assert excited == pytest.approx(expected, abs=0.1)
+
+
+def _get_chip(phase_direction: str) -> ChipConfig:
+    """Gets the test chip, q12's carrier moved in the direction by a phase shift"""
+    qubit = _QUBIT.model_copy(update={"phase_direction": phase_direction})
+    return _CHIP.model_copy(update={"qubits": {**_CHIP.qubits, "q12": qubit}})
 
 
 def _get_schedule() -> TimeableSchedule:

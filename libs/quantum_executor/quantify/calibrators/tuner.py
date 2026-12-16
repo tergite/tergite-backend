@@ -9,17 +9,21 @@
 # Any modifications or derivative works of this code must retain this
 # copyright notice, and modified files need to carry a notice indicating
 # that they have been altered from the originals.
-"""Utils for running recalibration"""
+"""Recalibration with tergite-tuner, which tergite-backend[tuner] installs"""
 
+import contextlib
 import enum
+import logging
 from os import PathLike
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple, Unpack
+from typing import Any, Dict, Literal, Optional, Tuple, Unpack
 
 import toml
 from qblox_instruments import Cluster
+from qblox_scheduler.backends.graph_compilation import OperationCompilationConfig
 from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
 from qblox_scheduler.instrument_coordinator import InstrumentCoordinator
+from qblox_scheduler.structure.model import Numbers, Parameter
 from tergite_tuner import (
     CalibrationResults,
     NodeEnum,
@@ -27,9 +31,27 @@ from tergite_tuner import (
     read_result,
     run_node,
 )
+from tergite_tuner.backend import ExtendedCompositeSquareEdge, ExtendedTransmon
+from tergite_tuner.backend.edge import CZ
 from tergite_tuner.config.session import SessionOptions
+from tergite_tuner.lib.utils.schedules import DOWNCONVERT_FREQUENCY
+from tergite_tuner.utils.types.enums import MeasurementMode, SPIMode
 
 from libs.device_parameters import BackendConfig, DeviceCalibration
+from libs.quantum_executor.quantify.calibrators import (
+    CalibrationFiles,
+    CalibrationHardware,
+    Calibrator,
+    check_files_exist,
+)
+from libs.quantum_executor.quantify.device import (
+    CZSettings,
+    DeviceElements,
+    get_ahead_elements,
+    get_cz_config,
+)
+from libs.quantum_executor.quantify.simulated_chip.tuner import connect_tuner_to_chip
+from libs.quantum_executor.quantify.utils.config import QuantifyMetadata
 from utils.datetime import utc_now_str
 
 _FIXED_DURATION_COUPLER_NODES = (
@@ -43,6 +65,166 @@ _NON_FIXED_DURATION_COUPLER_NODES = (
     NodeEnum.CZ_LOCAL_PHASES,
     NodeEnum.CZ_RB,
 )
+
+
+class TunerCouplerCZ(CZ):
+    """tergite-tuner's CZ parameters, and the wait around the CZ's pulse"""
+
+    wait: float = Parameter(
+        docstring="The wait before and after the CZ's pulse.",
+        unit="s",
+        initial_value=0.0,
+        vals=Numbers(min_value=0, max_value=1e12, allow_nan=True),
+    )
+
+
+class TunerCouplerEdge(ExtendedCompositeSquareEdge):
+    """A tunable coupler between two transmons, named {parent}_{child}, with tergite-tuner's
+    CZ parameters, which a recalibration sets; its CZ is the backend's"""
+
+    edge_type: Literal["TunerCouplerEdge"] = "TunerCouplerEdge"
+    cz: TunerCouplerCZ
+
+    def get_cz_clock_frequency(self) -> float:
+        """Gets the frequency of the CZ's clock, which tergite-tuner keeps as its offset
+        from the downconversion frequency
+
+        Returns:
+            the frequency the CZ's flux pulse plays at, in hertz
+        """
+        return DOWNCONVERT_FREQUENCY - self.clock_freqs.cz_freq
+
+    def set_cz(self, cz: CZSettings) -> None:
+        """Sets the CZ's pulse, waits, frequency and phase corrections
+
+        Args:
+            cz: the CZ's settings
+        """
+        self.cz.square_amp = cz.amplitude
+        self.cz.square_duration = cz.duration
+        self.cz.wait = cz.wait
+        self.clock_freqs.cz_freq = DOWNCONVERT_FREQUENCY - cz.frequency
+        self.cz.parent_phase_correction = cz.parent_phase
+        self.cz.child_phase_correction = cz.child_phase
+
+    def generate_edge_config(self) -> Dict[str, Dict[str, OperationCompilationConfig]]:
+        """Gets the compilation config of this edge's operations, its CZ the backend's
+
+        Returns:
+            the operations' compilation configs, keyed by this edge's name
+        """
+        config = super().generate_edge_config()
+        config[self.name]["CZ"] = get_cz_config(
+            self,
+            CZSettings(
+                amplitude=self.cz.square_amp,
+                duration=self.cz.square_duration,
+                wait=self.cz.wait,
+                frequency=self.get_cz_clock_frequency(),
+                parent_phase=self.cz.parent_phase_correction,
+                child_phase=self.cz.child_phase_correction,
+            ),
+        )
+        return config
+
+
+# the elements of a device that tergite-tuner calibrates in place
+TUNER_ELEMENTS = DeviceElements(transmon=ExtendedTransmon, edge=TunerCouplerEdge)
+
+
+class TunerCalibrator(Calibrator):
+    """Recalibrates the device with tergite-tuner, from its configs, on the executor's own
+    cluster, coordinator and quantum device; a simulated chip as the tuner would real
+    hardware, in its real cluster mode, its cluster a dummy the chip is behind"""
+
+    elements = TUNER_ELEMENTS
+
+    def __init__(self, files: CalibrationFiles):
+        """
+        Args:
+            files: the backend's calibration files, those of tergite-tuner among them
+
+        Raises:
+            FileNotFoundError: tergite-tuner's config {file} not found
+        """
+        check_files_exist(
+            "tergite-tuner", files.node_config, files.device_config, files.spi_config
+        )
+        self.files = files
+
+    def recalibrate(self, hardware: CalibrationHardware) -> DeviceCalibration:
+        """Recalibrates the device with tergite-tuner, starting from its results of the last
+        recalibration, which it keeps beside the seed file
+
+        Args:
+            hardware: the executor's instruments to run on, which it leaves open
+
+        Returns:
+            the new calibration
+        """
+        is_real = hardware.chip is not None or not hardware.cluster_config.is_dummy
+        cluster_mode = MeasurementMode.real if is_real else MeasurementMode.dummy
+        logging.info(f"recalibrating {hardware.cluster_name} in {cluster_mode} mode...")
+        chip_connection = (
+            connect_tuner_to_chip(hardware.chip)
+            if hardware.chip is not None
+            else contextlib.nullcontext()
+        )
+        device_config = hardware.backend_config.device_config
+        ahead_elements = get_ahead_elements(
+            hardware.quantum_device,
+            hardware.hardware_config,
+            device_config.phase_directions,
+        )
+        with chip_connection:
+            return recalibrate(
+                backend_config=hardware.backend_config,
+                results_file=self.files.seed_file.with_suffix(".tuner.json"),
+                cluster=hardware.coordinator.get_component(
+                    f"ic_{hardware.cluster_name}"
+                ).instrument,
+                coordinator=hardware.coordinator,
+                quantum_device=hardware.quantum_device,
+                cluster_mode=cluster_mode,
+                stdout_log_level=25,
+                file_log_level=25,
+                cluster_ip=hardware.cluster_config.ip_address,
+                data_dir=hardware.data_dir,
+                **_get_spi_options(hardware.metadata),
+                qubits=device_config.qubit_ids,
+                couplers=[
+                    f"{q1}_{q2}" for q1, q2 in device_config.coupling_dict.values()
+                ],
+                is_recalibration=True,
+                ignore_spec=True,
+                save_plot=False,
+                fixed_duration_couplers=device_config.fixed_duration_couplers,
+                # the tuner takes a phase shift to move a carrier behind
+                reverse_phase_qubits=tuple(
+                    qubit
+                    for qubit in device_config.qubit_ids
+                    if qubit in ahead_elements
+                ),
+                cluster_config=hardware.hardware_config,
+                spi_config=self.files.spi_config,
+                device_config=self.files.device_config,
+                node_config=self.files.node_config,
+            )
+
+
+def create_calibrator(files: CalibrationFiles) -> TunerCalibrator:
+    """Creates the tergite-tuner calibrator of the backend's calibration files
+
+    Args:
+        files: the backend's calibration files
+
+    Returns:
+        the calibrator
+
+    Raises:
+        FileNotFoundError: tergite-tuner's config {file} not found
+    """
+    return TunerCalibrator(files)
 
 
 class _RunMode(enum.Enum):
@@ -115,7 +297,6 @@ def recalibrate(
     parsed_result = DeviceCalibration.from_calib_results(
         results,
         name_id_map=coupler_index_map,
-        reverse_phase_qubits=session.reverse_phase_qubits,
         coupler_roles=_get_coupler_roles(session_options["device_config"]),
         name=backend_config.general_config.name,
         version=backend_config.general_config.version,
@@ -240,3 +421,12 @@ def _recalibrate_one_coupler(
         )
 
     return session
+
+
+def _get_spi_options(metadata: QuantifyMetadata) -> Dict[str, Any]:
+    """Gets tergite-tuner's options of the metadata's SPI rack: its real one, on its
+    port, unless the rack is a dummy or there is none"""
+    rack = metadata.get_spi_rack()
+    if rack is None or rack.is_dummy:
+        return {"spi_mode": SPIMode.dummy}
+    return {"spi_mode": SPIMode.real, "spi_serial_port": rack.port}

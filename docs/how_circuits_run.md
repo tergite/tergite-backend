@@ -56,12 +56,10 @@ nearest 4 ns too: an acquisition delay calibrated at 50 ns starts the acquisitio
 for the pulses after it; nothing plays. Each takes one 4 ns grid interval, as a sequencer updates a phase at most once
 per interval.
 
-## Phases turn the other way on a drive whose LO sits below the qubit
+## A phase shift moves a qubit's carrier ahead or behind
 
-On the clusters, a phase turns the other way on a qubit whose drive's local oscillator, in the hardware config, sits
-below its frequency. The backend negates the angle of `rz`, the axis of a rotation (`ry`, `y`, `h`, …), and the
-`shift_phase` and `set_phase` of a `cal` block on that qubit's drive frame, so that they turn as on any other qubit.
+On the clusters, a positive phase shift moves some qubits' carriers ahead and others' behind. A device's config says
+which, as its [`phase_directions`](configuration.md#phase-directions). Where it is ahead, the backend negates the
+shifts of `rz`, and of `shift_phase` and `set_phase` in a `cal` block on the qubit's drive frame, so that they turn as
+on any other qubit. A pulse's own phase, such as the axis of `ry` or that of a complex waveform, is the same on both.
 The `defcal`s the backend publishes are written for this, and play what their gates play.
-
-A `cal` block's waveforms play as given on such a drive: a complex envelope's phase is not negated, so `shift_phase`
-followed by `play` turns the other way from playing the envelope rotated by that phase.
