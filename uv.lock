@@ -136,7 +136,7 @@ wheels = [
 [[package]]
 name = "bragi-api"
 version = "1.1.0"
-source = { git = "ssh://git@git.chalmers.se/chalmersnextlabs/quantum/bragi-quantum.git?subdirectory=packages%2Fapi&rev=0e41e5529c2acdc77c7b0b58c4291e861538a7be#0e41e5529c2acdc77c7b0b58c4291e861538a7be" }
+source = { git = "ssh://git@git.chalmers.se/chalmersnextlabs/quantum/bragi-quantum.git?subdirectory=packages%2Fapi&rev=398adb81d72f168ad79476bae30b9359846dc531#398adb81d72f168ad79476bae30b9359846dc531" }
 dependencies = [
     { name = "bragi-datalayer" },
     { name = "bragi-experiments" },
@@ -149,7 +149,7 @@ dependencies = [
 [[package]]
 name = "bragi-datalayer"
 version = "1.1.0"
-source = { git = "ssh://git@git.chalmers.se/chalmersnextlabs/quantum/bragi-quantum.git?subdirectory=packages%2Fdatalayer&rev=0e41e5529c2acdc77c7b0b58c4291e861538a7be#0e41e5529c2acdc77c7b0b58c4291e861538a7be" }
+source = { git = "ssh://git@git.chalmers.se/chalmersnextlabs/quantum/bragi-quantum.git?subdirectory=packages%2Fdatalayer&rev=398adb81d72f168ad79476bae30b9359846dc531#398adb81d72f168ad79476bae30b9359846dc531" }
 dependencies = [
     { name = "numpy" },
     { name = "pydantic" },
@@ -163,7 +163,7 @@ dependencies = [
 [[package]]
 name = "bragi-experiments"
 version = "1.1.0"
-source = { git = "ssh://git@git.chalmers.se/chalmersnextlabs/quantum/bragi-quantum.git?subdirectory=packages%2Fexperiments&rev=0e41e5529c2acdc77c7b0b58c4291e861538a7be#0e41e5529c2acdc77c7b0b58c4291e861538a7be" }
+source = { git = "ssh://git@git.chalmers.se/chalmersnextlabs/quantum/bragi-quantum.git?subdirectory=packages%2Fexperiments&rev=398adb81d72f168ad79476bae30b9359846dc531#398adb81d72f168ad79476bae30b9359846dc531" }
 dependencies = [
     { name = "bragi-api" },
     { name = "bragi-datalayer" },
@@ -183,7 +183,7 @@ dependencies = [
 [[package]]
 name = "bragi-quantum"
 version = "1.1.0"
-source = { git = "ssh://git@git.chalmers.se/chalmersnextlabs/quantum/bragi-quantum.git?rev=0e41e5529c2acdc77c7b0b58c4291e861538a7be#0e41e5529c2acdc77c7b0b58c4291e861538a7be" }
+source = { git = "ssh://git@git.chalmers.se/chalmersnextlabs/quantum/bragi-quantum.git?rev=398adb81d72f168ad79476bae30b9359846dc531#398adb81d72f168ad79476bae30b9359846dc531" }
 dependencies = [
     { name = "bragi-api" },
     { name = "bragi-datalayer" },
@@ -2887,7 +2887,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = "~=1.16" },
-    { name = "bragi-quantum", marker = "extra == 'bragi'", git = "ssh://git@git.chalmers.se/chalmersnextlabs/quantum/bragi-quantum.git?rev=0e41e5529c2acdc77c7b0b58c4291e861538a7be" },
+    { name = "bragi-quantum", marker = "extra == 'bragi'", git = "ssh://git@git.chalmers.se/chalmersnextlabs/quantum/bragi-quantum.git?rev=398adb81d72f168ad79476bae30b9359846dc531" },
     { name = "cryptography", specifier = "~=50.0.0" },
     { name = "fastapi", extras = ["standard"], specifier = "~=0.168.1" },
     { name = "filelock", specifier = "~=4.3.0" },
@@ -2907,7 +2907,7 @@ requires-dist = [
     { name = "starlette", specifier = "~=1.6" },
     { name = "tabulate", specifier = ">=0.9.0" },
     { name = "tergite-tuner", marker = "extra == 'tuner'", git = "ssh://git@gitlab.quantum.chalmersnextlabs.se/chalmersnextlabs-quantum/tergite-tuner.git?branch=feature%2Fqblox-scheduler-b6" },
-    { name = "tergite-twin", git = "ssh://git@gitlab.quantum.chalmersnextlabs.se/chalmersnextlabs-quantum/tergite-twin.git?rev=f46184a8c78a987e2d589801681bacd0e2a58766" },
+    { name = "tergite-twin", specifier = "~=2026.12.1" },
     { name = "threadpoolctl", specifier = ">=3.1" },
     { name = "toml", specifier = ">=0.10.2" },
     { name = "uvicorn", specifier = "~=0.46.0" },
@@ -2956,14 +2956,18 @@ dependencies = [
 
 [[package]]
 name = "tergite-twin"
-version = "2026.12.0"
-source = { git = "ssh://git@gitlab.quantum.chalmersnextlabs.se/chalmersnextlabs-quantum/tergite-twin.git?rev=f46184a8c78a987e2d589801681bacd0e2a58766#f46184a8c78a987e2d589801681bacd0e2a58766" }
+version = "2026.12.1"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "pydantic" },
     { name = "qblox-instruments" },
     { name = "qcodes" },
     { name = "scipy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/14/23/7f226642cdc16bf4f34792df72018ce673a07780857264f02b5d1478fedf/tergite_twin-2026.12.1.tar.gz", hash = "sha256:2eeabefc712119924bdfe5a757ab028df0a443563f9ec1308368330cf0b493f3", size = 51822, upload-time = "2026-12-16T10:47:40.496Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e2/df/d91777c5eea2ce34f6176ceacf539eef373b41b9dc47e953e40ec5f7f0bf/tergite_twin-2026.12.1-py3-none-any.whl", hash = "sha256:022009cac1673753c8671e163e8cbe29c43808837a4b8f6da615b908e37c72c4", size = 60998, upload-time = "2026-12-16T10:47:39.595Z" },
 ]
 
 [[package]]
