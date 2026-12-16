@@ -26,9 +26,8 @@ from tests.utils.workers import set_worker_settings
 
 pytest.importorskip("bragi_quantum.api")
 
-# the twin plays every shot, so the whole recalibration takes minutes, most of them in
-# randomized benchmarking
-_TIMEOUT = 1800
+# the whole recalibration takes about a minute, and longer on a busy machine
+_TIMEOUT = 900
 
 
 @pytest.fixture(autouse=True)

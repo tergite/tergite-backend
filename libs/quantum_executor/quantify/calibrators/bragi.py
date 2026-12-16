@@ -73,6 +73,7 @@ from libs.quantum_executor.quantify.device import (
     DRAG_NR_SIGMA,
     CZSettings,
     DeviceElements,
+    get_ahead_elements,
     get_cz_config,
     get_element_name,
 )
@@ -238,6 +239,7 @@ class BragiCalibrator(Calibrator):
         before = DeviceState.from_device(device)
         try:
             set_readout_starts(device, hardware.backend_config)
+            set_phase_directions(device, hardware)
             report = self._run(hardware)
             if not report.is_successful:
                 raise RuntimeError(_get_failure_message(report))
@@ -403,6 +405,23 @@ def set_readout_starts(device: QuantumDevice, backend_config: BackendConfig) -> 
                 setattr(submodule, parameter, value.value)
 
 
+def set_phase_directions(device: QuantumDevice, hardware: CalibrationHardware) -> None:
+    """Tells each transmon where a phase shift moves its carrier
+
+    Args:
+        device: the quantum device, of bragi's transmons
+        hardware: the executor's instruments, with the hardware and backend configs
+    """
+    ahead_elements = get_ahead_elements(
+        device,
+        hardware.hardware_config,
+        hardware.backend_config.device_config.phase_directions,
+    )
+    for name, transmon in device.elements.items():
+        is_ahead = name in ahead_elements
+        transmon.drive.phase_direction = "ahead" if is_ahead else "behind"
+
+
 def read_spi_config(spi_config: Path) -> Optional[SpiConfig]:
     """Reads each coupler's DAC from the backend's SPI config
 
@@ -482,7 +501,6 @@ def to_device_calibration(
                 edge,
                 coupler_id=coupler_ids[name],
                 roles=(coupler_roles or {}).get(name, tuple(name.split("_"))),
-                reverse_phase_qubits=device_config.reverse_phase_qubits,
             )
             for name, edge in results.device.couplers.items()
             if name in coupler_ids
@@ -599,19 +617,15 @@ def _to_coupler(
     edge: ExtendedCompositeSquareEdge,
     coupler_id: int,
     roles: Tuple[str, str],
-    reverse_phase_qubits: Tuple[str, ...],
 ) -> CouplerCalibration:
     """Gets a coupler's calibration from its edge's state, its phase corrections in
-    radians by control and target, negated for the qubits whose phase is reversed"""
+    radians by control and target"""
     control_qubit, target_qubit = roles
     phases = {
         edge.parent_element_name: edge.cz.control_phase_correction,
         edge.child_element_name: edge.cz.target_phase_correction,
     }
-    control_phase, target_phase = (
-        -phases[qubit] if qubit in reverse_phase_qubits else phases[qubit]
-        for qubit in roles
-    )
+    control_phase, target_phase = (phases[qubit] for qubit in roles)
     return CouplerCalibration(
         id=coupler_id,
         full_name=name,

@@ -36,10 +36,10 @@ from ..base import gates
 from .device import (
     QBLOX_TIMEGRID_INTERVAL,
     apply_calibration,
+    get_ahead_elements,
     get_edge_names,
     get_element_name,
     get_frame_frequencies,
-    get_mirrored_elements,
 )
 
 # the kind of frame that each suffix of a port, and of a clock, names
@@ -64,8 +64,9 @@ def add_pulse_calibration(
     Args:
         calibration: the device's calibration, of the backend config
         backend_config: the device's backend config
-        hardware_config: the hardware config of the device's clusters, which says which
-            transmons' drives are mirrored; none for no clusters
+        hardware_config: the hardware config of the device's clusters, whose LOs say
+            where a phase shift moves the carriers of the transmons that the backend
+            config does not say it of; none for no clusters
 
     Returns:
         the calibration, with the frames and defcals where the device takes pulse-level
@@ -89,8 +90,9 @@ def get_pulse_calibration(
 
     Args:
         backend_config: the device's backend config, with its calibration
-        hardware_config: the hardware config of the device's clusters, which says which
-            transmons' drives are mirrored; none for no clusters
+        hardware_config: the hardware config of the device's clusters, whose LOs say
+            where a phase shift moves the carriers of the transmons that the backend
+            config does not say it of; none for no clusters
 
     Returns:
         the frames, by name, and the defcals; none of either for a device without a
@@ -105,10 +107,10 @@ def get_pulse_calibration(
     qubit_numbers = backend_config.device_config.qubit_numbers
     dt = backend_config.general_config.dt
     frames = _get_frames(frequencies, qubit_numbers)
-    mirrored_elements = get_mirrored_elements(device, hardware_config)
-    defcals = list(
-        _get_defcals(device, frequencies, qubit_numbers, dt, mirrored_elements)
+    ahead_elements = get_ahead_elements(
+        device, hardware_config, backend_config.device_config.phase_directions
     )
+    defcals = list(_get_defcals(device, frequencies, qubit_numbers, dt, ahead_elements))
     return frames, defcals
 
 
@@ -137,12 +139,12 @@ def _get_defcals(
     frequencies: Dict[str, float],
     qubit_numbers: Sequence[int],
     dt: float,
-    mirrored_elements: Collection[str],
+    ahead_elements: Collection[str],
 ) -> Iterator[GateDefcal]:
     """Gets the defcals of each driven qubit's x, sx and rz, and each coupler's cz; a
-    phase shift a gate plays on a mirrored drive is published negated, as a cal block's
-    is negated there"""
-    mirrored_clocks = {f"{element}.01" for element in mirrored_elements}
+    phase shift a gate plays on a transmon whose carrier it moves ahead is published
+    negated, as a cal block's is negated there"""
+    ahead_clocks = {f"{element}.01" for element in ahead_elements}
     for index, qubit_id in enumerate(qubit_numbers):
         element = get_element_name(qubit_id)
         frame = f"{element}_drive"
@@ -150,7 +152,7 @@ def _get_defcals(
             continue
         for gate, theta in (("x", 180), ("sx", 90)):
             body = _get_gate_body(
-                device, Rxy(theta=theta, phi=0, qubit=element), dt, mirrored_clocks
+                device, Rxy(theta=theta, phi=0, qubit=element), dt, ahead_clocks
             )
             yield _get_defcal(gate, [index], body)
         yield _get_defcal("rz", [index], RZ_BODY.format(frame=frame), "angle theta")
@@ -163,7 +165,7 @@ def _get_defcals(
             device,
             CZ(get_element_name(parent), get_element_name(child)),
             dt,
-            mirrored_clocks,
+            ahead_clocks,
         )
         indices = [qubit_numbers.index(parent), qubit_numbers.index(child)]
         yield _get_defcal("cz", indices, body)
@@ -174,10 +176,10 @@ def _get_gate_body(
     device: QuantumDevice,
     operation: Operation,
     dt: float,
-    mirrored_clocks: Collection[str],
+    ahead_clocks: Collection[str],
 ) -> str:
     """Gets the OpenPulse statements that play what the gate compiles to on the device,
-    its phase shifts on the mirrored clocks negated
+    its phase shifts on the clocks it moves ahead negated
 
     Raises:
         ValueError: {pulse} has no OpenPulse counterpart in a defcal
@@ -190,7 +192,7 @@ def _get_gate_body(
     )
     timed_pulses = sorted(_get_timed_pulses(compiled, 0.0), key=lambda v: v[0])
     return _to_openpulse(
-        timed_pulses, duration=compiled.duration, dt=dt, mirrored_clocks=mirrored_clocks
+        timed_pulses, duration=compiled.duration, dt=dt, ahead_clocks=ahead_clocks
     )
 
 
@@ -241,11 +243,11 @@ def _to_openpulse(
     timed_pulses: List[Tuple[float, Dict[str, Any]]],
     duration: float,
     dt: float,
-    mirrored_clocks: Collection[str],
+    ahead_clocks: Collection[str],
 ) -> str:
     """Converts the timed pulses into OpenPulse statements that play them at those times,
     each frame running its own, as a cal block does: waveforms as declared samples,
-    phase shifts as they are but negated on the mirrored clocks, and a wait where a frame
+    phase shifts as they are but negated on the clocks they move ahead, and a wait where a frame
     idles
 
     Raises:
@@ -267,7 +269,7 @@ def _to_openpulse(
         elif "phase_shift" in pulse:
             frame = _get_clock_frame(pulse["clock"])
             radians = math.radians(pulse["phase_shift"])
-            if pulse["clock"] in mirrored_clocks:
+            if pulse["clock"] in ahead_clocks:
                 radians = -radians
             operation, length = (
                 f"shift_phase({frame}, {radians!r});",

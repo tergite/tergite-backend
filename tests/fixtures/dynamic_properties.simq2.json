@@ -207,12 +207,12 @@
         "date": "NOW-PLACEHOLDER"
       },
       "control_rz_lambda": {
-        "value": 1.8984209120155586,
+        "value": -1.8984209120155586,
         "unit": "rad",
         "date": "NOW-PLACEHOLDER"
       },
       "target_rz_lambda": {
-        "value": -0.6020853355173454,
+        "value": 0.6020853355173454,
         "unit": "rad",
         "date": "NOW-PLACEHOLDER"
       },

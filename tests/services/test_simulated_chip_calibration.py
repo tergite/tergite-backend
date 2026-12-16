@@ -14,10 +14,12 @@ backend recalibrates a chip, and its gate-level jobs on what the tuner found"""
 
 import json
 import shutil
+from pathlib import Path
 from typing import Dict
 
 import numpy as np
 import pytest
+import toml
 from tergite_tuner import NodeEnum
 
 from libs.device_parameters import BackendConfig
@@ -34,7 +36,7 @@ from tests.utils.fixtures import get_fixture_path
 
 _SHOTS = 1000
 _ELEMENTS = ("q12", "q13")
-# the recalibration on fewer points takes some thirteen minutes alone
+# the recalibration on fewer points takes some six minutes alone
 _TIMEOUT = 1800
 # on the tuner's own points it takes about an hour
 _FULL_TIMEOUT = 7200
@@ -78,8 +80,37 @@ _EXPECTED_SHARES = {
     "x $1;": {"01": 1.0},
     "sx $0;\nsx $0;\nx $1;": {"11": 1.0},
 }
+# a virtual Z turns the axis of sx onto that of ry, or against it if it turns back
+_TURNED_STATE = "\n".join(
+    f"sx ${q};\nrz(pi / 2) ${q};\nry(pi / 2) ${q};" for q in (0, 1)
+)
 _BELL_STATE = "h $0;\nh $1;\ncz $0, $1;\nh $1;"
 _EXPECTED_BELL_SHARES = {"00": 0.5, "11": 0.5}
+
+
+@pytest.mark.parametrize("phase_direction", ["ahead", "behind"])
+def test_jobs_follow_the_phase_direction_the_device_config_gives(
+    tmp_path, mocker, phase_direction
+):
+    """With a virtual Z between pulses of two axes, and a CZ's phase corrections, which
+    turn the wrong way if either is played for the other direction"""
+    seed_file = tmp_path / "sim_2q.seed.toml"
+    seed = toml.load(get_fixture_path("sim_2q.seed.toml"))
+    if phase_direction == "ahead":
+        # the seed's are the shifts that correct the CZ's phases on carriers that go behind
+        for coupler in seed["calibration_config"]["coupler"]:
+            coupler["control_rz_lambda"] *= -1
+            coupler["target_rz_lambda"] *= -1
+    seed_file.write_text(toml.dumps(seed))
+    executor = _get_executor(tmp_path, seed_file, phase_direction)
+
+    turned = _get_shares(executor, _TURNED_STATE, mocker)
+    bell = _get_shares(executor, _BELL_STATE, mocker)
+    executor.close()
+
+    for shares, expected in ((turned, {"11": 1.0}), (bell, _EXPECTED_BELL_SHARES)):
+        for outcome, share in shares.items():
+            assert share == pytest.approx(expected.get(outcome, 0.0), abs=0.1)
 
 
 @pytest.mark.timeout(_TIMEOUT)
@@ -118,22 +149,9 @@ def _get_samplespace() -> Dict[str, Dict[str, Dict[str, list]]]:
 def _check_recalibration(tmp_path, mocker) -> None:
     """Recalibrates the chip from the tuner's device config, which guesses each frequency
     0.5 to 1.3 MHz off, and checks the frequencies it finds and gate-level jobs on them"""
-    from libs.quantum_executor.quantify.executor import QuantifyExecutor
-
     seed_file = tmp_path / "sim_2q.rough.seed.toml"
     shutil.copy(get_fixture_path("sim_2q.rough.seed.toml"), seed_file)
-    executor = QuantifyExecutor(
-        quantify_config_file=TEST_QUANTIFY_CONFIG_FILE,
-        quantify_metadata_file=TEST_QUANTIFY_METADATA_FILE,
-        backend_config=BackendConfig.from_toml(
-            get_fixture_path("backend_config.simq2.toml"), seed_file=seed_file
-        ),
-        data_dir=tmp_path / "data",
-        calib_node_conf=get_fixture_path("chip_node_config.toml"),
-        calib_device_conf=get_fixture_path("chip_calib_device_config.toml"),
-        calib_spi_conf=TEST_CALIBRATION_SPI_CONFIG_FILE,
-        calib_seed_file=seed_file,
-    )
+    executor = _get_executor(tmp_path, seed_file)
 
     calibration = executor.recalibrate()
 
@@ -143,21 +161,39 @@ def _check_recalibration(tmp_path, mocker) -> None:
         # the tuner's Ramsey runs on both at once, each half excited, so each sees half
         # the other's static ZZ of some -100 kHz
         assert found[name] == pytest.approx(chip.qubits[name].frequency, abs=60e3)
-    for body, expected in _EXPECTED_SHARES.items():
+    expected_shares = {**_EXPECTED_SHARES, _BELL_STATE: _EXPECTED_BELL_SHARES}
+    for body, expected in expected_shares.items():
         shares = _get_shares(executor, body, mocker)
         for outcome, share in shares.items():
             assert share == pytest.approx(expected.get(outcome, 0.0), abs=0.1), body
-    bell_shares = _get_shares(executor, _BELL_STATE, mocker)
     executor.close()
-    is_entangled = all(
-        share == pytest.approx(_EXPECTED_BELL_SHARES.get(outcome, 0.0), abs=0.1)
-        for outcome, share in bell_shares.items()
-    )
-    assert not is_entangled, "the tuner's CZ now entangles: check its phases again"
-    pytest.xfail(
-        "tergite-tuner corrects the CZ's local phases by a clock phase shift of the "
-        "phase it finds with a pulse's phase, which the chip, as clusters do, turns the "
-        f"other way: {bell_shares}"
+
+
+def _get_executor(directory: Path, seed_file: Path, phase_direction=None):
+    """Gets the executor of the simulated chip device from the seed, the chip's carriers
+    and the device config of the phase direction, or by the clusters' LOs if none"""
+    from libs.quantum_executor.quantify.executor import QuantifyExecutor
+
+    settings = toml.load(get_fixture_path("backend_config.simq2.toml"))
+    if phase_direction is not None:
+        settings["device_config"]["phase_directions"] = dict.fromkeys(
+            _ELEMENTS, phase_direction
+        )
+        for qubit in settings["simulator"]["chip"]["qubits"].values():
+            qubit["phase_direction"] = phase_direction
+    backend_config_file = directory / "backend_config.toml"
+    backend_config_file.write_text(toml.dumps(settings))
+    return QuantifyExecutor(
+        quantify_config_file=TEST_QUANTIFY_CONFIG_FILE,
+        quantify_metadata_file=TEST_QUANTIFY_METADATA_FILE,
+        backend_config=BackendConfig.from_toml(
+            backend_config_file, seed_file=seed_file
+        ),
+        data_dir=directory / "data",
+        calib_node_conf=get_fixture_path("chip_node_config.toml"),
+        calib_device_conf=get_fixture_path("chip_calib_device_config.toml"),
+        calib_spi_conf=TEST_CALIBRATION_SPI_CONFIG_FILE,
+        calib_seed_file=seed_file,
     )
 
 

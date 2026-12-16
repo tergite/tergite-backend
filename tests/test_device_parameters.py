@@ -101,6 +101,27 @@ def test_qubits_out_of_the_order_of_their_numbers_are_refused(tmp_path):
         BackendConfig.from_toml(swapped, get_fixture_path("sim_2q.seed.toml"))
 
 
+def test_the_deprecated_reverse_phase_qubits_are_ahead_unless_directed(tmp_path):
+    config = _get_config_with(
+        tmp_path,
+        reverse_phase_qubits=["q12", "q13", "q99"],
+        phase_directions={"q13": "behind"},
+    )
+
+    assert config.device_config.phase_directions == {"q12": "ahead", "q13": "behind"}
+
+
+@pytest.mark.parametrize(
+    "phase_directions, error",
+    [({"q99": "ahead"}, "q99"), ({"q12": "sideways"}, "ahead")],
+)
+def test_a_phase_direction_of_no_qubit_or_no_direction_is_refused(
+    tmp_path, phase_directions, error
+):
+    with pytest.raises(ValueError, match=error):
+        _get_config_with(tmp_path, phase_directions=phase_directions)
+
+
 def test_device_sends_each_config_value_once_under_its_own_name():
     """MSS keeps only the fields it declares, and on SQL refuses a device with any other"""
     config = BackendConfig.from_toml(
@@ -240,3 +261,13 @@ def test_the_qutip_simulators_readout_points_are_refused():
         SimulatorConfig.model_validate(
             {"readout_iq": {"q12": [[1, 0], [-1, 0]]}, "readout_noise": 0.1}
         )
+
+
+def _get_config_with(directory, **device_config) -> BackendConfig:
+    """Gets the config of the simulated device of two qubits with the device config's
+    values set"""
+    settings = toml.load(get_fixture_path("backend_config.simq2.toml"))
+    settings["device_config"].update(device_config)
+    file = directory / "backend_config.toml"
+    file.write_text(toml.dumps(settings))
+    return BackendConfig.from_toml(file, get_fixture_path("sim_2q.seed.toml"))

@@ -22,7 +22,8 @@ from tergite_twin.instruments import TwinCluster
 from tergite_twin.lab import Lab
 from tergite_twin.wiring import Feedline, FluxLine, Port, Wiring
 
-from libs.device_parameters.dtos import ChipConfig
+from libs.device_parameters.dtos import ChipConfig, ChipQubit
+from libs.quantum_executor.quantify.device import get_default_phase_direction
 
 # the frequency of the mixer that takes a coupler's flux line down to its modulation
 CZ_MIXER_FREQUENCY = 4.4e9
@@ -49,7 +50,7 @@ def get_lab(
         the lab, on which tergite-twin's digital twin of the cluster plays what it is sent
     """
     return Lab(
-        get_twin_chip(chip),
+        get_twin_chip(chip, hardware_config),
         get_wiring(chip, hardware_config, cluster),
         seed,
         should_simulate_static_zz=chip.should_simulate_static_zz,
@@ -65,24 +66,27 @@ def create_twin(name: str, lab: Lab, modules: Mapping[int, ClusterType]) -> Twin
         modules: the type of each of its modules, by slot
 
     Returns:
-        the cluster, its oscillators ahead by a phase shifted on them, as Qblox documents
-        and qblox-scheduler and bragi-quantum count on
+        the cluster
     """
-    return TwinCluster(name, lab, modules, should_phases_advance=True)
+    return TwinCluster(name, lab, modules)
 
 
-def get_twin_chip(chip: ChipConfig) -> twin.ChipConfig:
+def get_twin_chip(
+    chip: ChipConfig, hardware_config: Optional[QbloxHardwareCompilationConfig] = None
+) -> twin.ChipConfig:
     """Gets the chip as tergite-twin takes it
 
     Args:
         chip: the chip's true parameters, as the backend config gives them
+        hardware_config: the device's hardware config, whose LOs say where a phase shift
+            moves the carriers of the qubits that the chip does not say it of
 
     Returns:
         the same chip, its qubits tergite-twin's transmons
     """
     return twin.ChipConfig(
         transmons={
-            name: twin.Transmon(**qubit.model_dump())
+            name: _get_twin_transmon(name, qubit, hardware_config)
             for name, qubit in chip.qubits.items()
         },
         resonators={
@@ -134,6 +138,20 @@ def get_wiring(
         ),
         fluxes=fluxes,
     )
+
+
+def _get_twin_transmon(
+    name: str,
+    qubit: ChipQubit,
+    hardware_config: Optional[QbloxHardwareCompilationConfig],
+) -> twin.Transmon:
+    """Gets a qubit as tergite-twin takes it, its phase direction its own or by its LO"""
+    parameters = qubit.model_dump()
+    parameters["phase_direction"] = (
+        qubit.phase_direction
+        or get_default_phase_direction(name, qubit.frequency, hardware_config)
+    )
+    return twin.Transmon(**parameters)
 
 
 def _get_twin_coupler(name: str, coupler: dict) -> twin.Coupler:

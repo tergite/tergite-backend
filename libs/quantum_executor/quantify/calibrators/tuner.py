@@ -47,6 +47,7 @@ from libs.quantum_executor.quantify.calibrators import (
 from libs.quantum_executor.quantify.device import (
     CZSettings,
     DeviceElements,
+    get_ahead_elements,
     get_cz_config,
 )
 from libs.quantum_executor.quantify.simulated_chip.tuner import connect_tuner_to_chip
@@ -175,6 +176,11 @@ class TunerCalibrator(Calibrator):
             else contextlib.nullcontext()
         )
         device_config = hardware.backend_config.device_config
+        ahead_elements = get_ahead_elements(
+            hardware.quantum_device,
+            hardware.hardware_config,
+            device_config.phase_directions,
+        )
         with chip_connection:
             return recalibrate(
                 backend_config=hardware.backend_config,
@@ -198,7 +204,12 @@ class TunerCalibrator(Calibrator):
                 ignore_spec=True,
                 save_plot=False,
                 fixed_duration_couplers=device_config.fixed_duration_couplers,
-                reverse_phase_qubits=device_config.reverse_phase_qubits,
+                # the tuner takes a phase shift to move a carrier behind
+                reverse_phase_qubits=tuple(
+                    qubit
+                    for qubit in device_config.qubit_ids
+                    if qubit in ahead_elements
+                ),
                 cluster_config=hardware.hardware_config,
                 spi_config=self.files.spi_config,
                 device_config=self.files.device_config,
@@ -291,7 +302,6 @@ def recalibrate(
     parsed_result = DeviceCalibration.from_calib_results(
         results,
         name_id_map=coupler_index_map,
-        reverse_phase_qubits=session.reverse_phase_qubits,
         coupler_roles=_get_coupler_roles(session_options["device_config"]),
         name=backend_config.general_config.name,
         version=backend_config.general_config.version,

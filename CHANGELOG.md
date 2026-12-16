@@ -11,6 +11,9 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 - Added the `bragi` extra and `BCC_CALIBRATOR="bragi"`, which recalibrates the device with bragi-quantum on its own
   cluster and quantum device, from the tuner's device and SPI configs
+- Added `phase_directions` to the device config, where a phase shift moves each qubit's carrier, `"ahead"` or
+  `"behind"`, which jobs and both calibrators follow; it was fixed by the side the drive's LO sits on, and replaces
+  `reverse_phase_qubits`, which still loads with a deprecation warning
 
 ### Changed
 
@@ -29,8 +32,9 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 - Fixed every recalibration after a device's first failing: the tuner's results it starts from were kept with a null for
   each value the tuner had not set, which replaced its device config's, such as the readout's durations
-- Fixed the simulated chip turning a clock's phase shift the other way from the clusters, so that a Ramsey that
-  emulates its detuning with shifts ended twice as far off; tergite-tuner's CZ phase corrections now miss on it
+- Fixed `reverse_phase_qubits` having no effect on a recalibration with tergite-tuner, whose CZ phase corrections were
+  negated by the tuner and again by the backend
+- Fixed `ry`, `y` and `h` turning about the wrong axis after an `rz` on a qubit whose drive LO sits below its frequency
 - Fixed a recalibration running on past `BCC_MAX_RECALIBRATION_QUEUE_TIME` when its calibrator caught the time limit's
   error, as a calibration's fits catch every `Exception`
 

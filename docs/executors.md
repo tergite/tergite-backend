@@ -118,9 +118,11 @@ the gate compiled on the device and written out as samples, delays and phase shi
 that copies one plays exactly what the gate plays. `measure` is not published, as jobs may
 not define it.
 
-**Drives whose LO sits below the qubit.** The clusters turn phases the other way on such a
-drive. The executor negates `Rz` angles, `Rxy` axes and a `cal` block's phase shifts on that
-drive (`get_mirrored_elements`), and the published `defcal`s carry the negated phase shifts.
+**Phase directions.** A phase shift moves a drive's carrier ahead or behind, as the device
+config's [`phase_directions`](configuration.md#phase-directions) says. Where it is ahead
+(`get_ahead_elements`), the executor negates the shifts of `Rz` and of a `cal` block, and the
+published `defcal`s carry the negated shifts. A CZ's phase corrections are not negated: the
+calibration keeps them as the shifts to play, which the calibrator, told the directions, finds.
 
 ## Checking a device's configs
 
@@ -162,9 +164,8 @@ clusters, in the tuner's real-cluster mode (its dummy mode would fake each node'
 acquisitions), on the twin, or with bragi-quantum in its simulated mode, on the same twin.
 While either runs, the currents it sets on its SPI rack's DACs reach the chip.
 
-**The sign of a phase.** The twin's oscillators run ahead by a phase shifted on them, as Qblox
-documents and bragi-quantum counts on. tergite-tuner's CZ phase corrections count on the
-opposite, so those it finds miss on the twin.
+**Phase directions.** Each qubit of the chip has its own true `phase_direction`, by default
+that of its LO, as for a device's.
 
 ## Adding an executor
 
