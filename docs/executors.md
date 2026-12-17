@@ -154,7 +154,7 @@ cluster, and every instrument of its quantify metadata must be a dummy.
 | Readout | each resonator's response to the readout tone on its feedline, at its transmon's level, with noise; drawn shot by shot |
 | Coupler | a flux-tunable transmon between two qubits, a mode of its qubits' cell while its flux line plays; a flux pulse at their \|11>-\|02> difference swaps them, giving the CZ's phase |
 | Parked coupler | shifts its qubits with its DC current, and adds its static ZZ between driven qubits |
-| SPI rack | if listed in the quantify metadata, the currents the calibrator sets on it reach the couplers |
+| SPI rack | if listed in the quantify metadata, the currents tergite-tuner sets on it reach the couplers |
 
 A transmon keeps its state from shot to shot: a reset is a wait, so too short a one leaves it
 excited, and a measurement dephases it without collapsing it.
@@ -162,7 +162,8 @@ excited, and a measurement dephases it without collapsing it.
 **Recalibration.** A simulated device recalibrates with tergite-tuner like a device on real
 clusters, in the tuner's real-cluster mode (its dummy mode would fake each node's
 acquisitions), on the twin, or with bragi-quantum in its simulated mode, on the same twin.
-While either runs, the currents it sets on its SPI rack's DACs reach the chip.
+A recalibration sets no coupler's current: the tuner opens the SPI rack but sets no current
+on it, and bragi is given no rack.
 
 **Phase directions.** Each qubit of the chip has its own true `phase_direction`, by default
 that of its LO, as for a device's.

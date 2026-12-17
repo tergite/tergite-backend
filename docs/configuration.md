@@ -75,7 +75,7 @@ of the same name installs; the core backend installs none:
 | `BCC_CALIBRATOR` | Install | Recalibrates with |
 | --- | --- | --- |
 | `tuner` (default) | `pip install "tergite-backend[tuner]"` | tergite-tuner, from `BCC_CALIBRATION_DEVICE_CONFIG_FILE`, `BCC_CALIBRATION_SPI_CONFIG_FILE` and `BCC_CALIBRATION_NODE_CONFIG_FILE` |
-| `bragi` | `uv sync --extra bragi` | bragi-quantum, from `BCC_CALIBRATION_DEVICE_CONFIG_FILE` and `BCC_CALIBRATION_SPI_CONFIG_FILE` |
+| `bragi` | `uv sync --extra bragi` | bragi-quantum, from `BCC_CALIBRATION_DEVICE_CONFIG_FILE` |
 | `none` | `pip install tergite-backend` | nothing: the device keeps its seed's calibration |
 
 A device whose calibrator is not installed refuses to start, naming the extra to install.
@@ -92,16 +92,16 @@ pip install "bragi-quantum~=1.1" \
 ```
 
 From a checkout, its extra installs from git, with uv only and with access to Next Labs'
-copy of bragi-quantum. It reads the same configs as the tuner: the
-device config's rough parameters, under the names it gives them, where the seed has no
-calibration, and each coupler's `spi_module_number` and `dac_name` from the SPI config. A
-coupler's `control_qubit`, `target_qubit` and `cz_phase_path` in the device config say which
-of its qubits the CZ takes to |2>: the control by `via_20`, the target by `via_02`, or the
-first of its name if they are left out. The node config is the tuner's alone: bragi sweeps as
-its own node registry says, but for the CZ's frequency and amplitude, which it looks for with a
-pulse of half the CZ's duration, up to an amplitude of 0.7. bragi keeps its results in `{seed}.bragi.json`, beside the seed,
-and starts the next recalibration from them; it writes nothing else. On a simulated device, it
-plays the recalibration on the device's own simulated chip.
+copy of bragi-quantum. It reads the tuner's device config: its rough parameters, under the
+names it gives them, where the seed has no calibration. A coupler's `control_qubit`,
+`target_qubit` and `cz_phase_path` in the device config say which of its qubits the CZ takes
+to |2>: the control by `via_20`, the target by `via_02`, or the first of its name if they
+are left out. The node and SPI configs are the tuner's alone: a recalibration leaves each
+coupler at the current it finds it at, and bragi sweeps as its own node registry says, but
+for the CZ's frequency and amplitude, which it looks for with a pulse of half the CZ's
+duration, up to an amplitude of 0.7. bragi keeps its results in `{seed}.bragi.json`, beside
+the seed, and starts the next recalibration from them; it writes nothing else. On a
+simulated device, it plays the recalibration on the device's own simulated chip.
 
 #### Phase Directions
 
