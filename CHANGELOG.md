@@ -7,6 +7,11 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+### Changed
+
+- Changed a simulated device's coupler current to move its qubits' readout resonators too, which split where the coupler
+  crosses them; they stayed still whatever the current
+
 ### Fixed
 
 - Fixed a recalibration with tergite-tuner taking every coupler to -25 mA if the SPI rack had been restarted, as it set
