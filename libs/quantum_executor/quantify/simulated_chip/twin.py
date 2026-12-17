@@ -15,11 +15,10 @@ config's simulator section, wired as its hardware config connects the cluster to
 import re
 from typing import Dict, Iterator, Mapping, Optional, Tuple
 
-from qblox_instruments import ClusterType
 from qblox_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfig
-from tergite_twin import chip as twin
-from tergite_twin.instruments import TwinCluster
-from tergite_twin.lab import Lab
+from tergite_twin import TergiteTwin
+from tergite_twin.chip import Coupler, Resonator, Transmon, TwinChip
+from tergite_twin.instruments import ModuleType, TwinCluster
 from tergite_twin.wiring import Feedline, FluxLine, Port, Wiring
 
 from libs.device_parameters.dtos import ChipConfig, ChipQubit
@@ -32,48 +31,41 @@ _OUTPUT = re.compile(
 )
 
 
-def get_lab(
+def get_twin(
     chip: ChipConfig,
     hardware_config: QbloxHardwareCompilationConfig,
     cluster: str,
+    modules: Mapping[int, ModuleType],
     seed: Optional[int] = None,
-) -> Lab:
-    """Gets the lab of the chip wired to the cluster as the hardware config connects them
+) -> TergiteTwin:
+    """Gets the twin of the chip and the cluster, wired as the hardware config connects them
 
     Args:
         chip: the chip's true parameters
         hardware_config: the device's hardware config
         cluster: the name of the cluster the chip is behind
+        modules: the type of each of the cluster's modules, by slot
         seed: seeds the shots' levels and noise; fresh if none
 
     Returns:
-        the lab, on which tergite-twin's digital twin of the cluster plays what it is sent
+        the twin, its cluster closed until it starts
+
+    Raises:
+        TwinError: the cluster has a module that the twin cannot play, or lacks one that
+            the hardware config connects to the chip
     """
-    return Lab(
-        get_twin_chip(chip, hardware_config),
-        get_wiring(chip, hardware_config, cluster),
-        seed,
-        should_simulate_static_zz=chip.should_simulate_static_zz,
+    return TergiteTwin(
+        components={
+            cluster: TwinCluster(get_twin_chip(chip, hardware_config), modules)
+        },
+        wiring=get_wiring(chip, hardware_config, cluster),
+        seed=seed,
     )
-
-
-def create_twin(name: str, lab: Lab, modules: Mapping[int, ClusterType]) -> TwinCluster:
-    """Creates tergite-twin's digital twin of a cluster, which plays on the lab
-
-    Args:
-        name: the cluster's name
-        lab: the lab of the chip behind it
-        modules: the type of each of its modules, by slot
-
-    Returns:
-        the cluster
-    """
-    return TwinCluster(name, lab, modules)
 
 
 def get_twin_chip(
     chip: ChipConfig, hardware_config: Optional[QbloxHardwareCompilationConfig] = None
-) -> twin.ChipConfig:
+) -> TwinChip:
     """Gets the chip as tergite-twin takes it
 
     Args:
@@ -84,19 +76,20 @@ def get_twin_chip(
     Returns:
         the same chip, its qubits tergite-twin's transmons
     """
-    return twin.ChipConfig(
+    return TwinChip(
         transmons={
             name: _get_twin_transmon(name, qubit, hardware_config)
             for name, qubit in chip.qubits.items()
         },
         resonators={
-            name: twin.Resonator(**resonator.model_dump())
+            name: Resonator(**resonator.model_dump())
             for name, resonator in chip.resonators.items()
         },
         couplers={
             name: _get_twin_coupler(name, coupler.model_dump())
             for name, coupler in chip.couplers.items()
         },
+        should_simulate_static_zz=chip.should_simulate_static_zz,
     )
 
 
@@ -130,8 +123,8 @@ def get_wiring(
         feedlines=tuple(
             Feedline(
                 transmons=tuple(transmons),
-                source=Port(slot=slot, index=index),
-                sink=Port(slot=slot, index=0),
+                source=Port(component=cluster, slot=slot, index=index),
+                sink=Port(component=cluster, slot=slot, index=0),
                 noise=chip.readout_noise,
             )
             for (slot, index), transmons in sorted(feedlines.items())
@@ -144,24 +137,24 @@ def _get_twin_transmon(
     name: str,
     qubit: ChipQubit,
     hardware_config: Optional[QbloxHardwareCompilationConfig],
-) -> twin.Transmon:
+) -> Transmon:
     """Gets a qubit as tergite-twin takes it, its phase direction its own or by its LO"""
     parameters = qubit.model_dump()
     parameters["phase_direction"] = (
         qubit.phase_direction
         or get_default_phase_direction(name, qubit.frequency, hardware_config)
     )
-    return twin.Transmon(**parameters)
+    return Transmon(**parameters)
 
 
-def _get_twin_coupler(name: str, coupler: dict) -> twin.Coupler:
+def _get_twin_coupler(name: str, coupler: dict) -> Coupler:
     """Gets a coupler as tergite-twin takes it, its qubits in the order of its name"""
     couplings = coupler.pop("couplings")
     transmons = tuple(name.split("_"))
     # the chip's flux is per amplitude of the pulse the cluster plays; tergite-twin's, per
     # amplitude at the chip, which the CZ mixer halves
     coupler["flux_per_amplitude"] *= 2
-    return twin.Coupler(
+    return Coupler(
         transmons=transmons,
         couplings=tuple(couplings[qubit] for qubit in transmons),
         **coupler,
@@ -179,7 +172,11 @@ def _get_connections(
             if match and match["cluster"] == cluster and ":" in str(port):
                 element, line = str(port).split(":", 1)
                 yield (
-                    Port(slot=int(match["slot"]), index=int(match["index"])),
+                    Port(
+                        component=cluster,
+                        slot=int(match["slot"]),
+                        index=int(match["index"]),
+                    ),
                     element,
                     line,
                 )

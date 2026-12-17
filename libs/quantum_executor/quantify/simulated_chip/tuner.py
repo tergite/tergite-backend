@@ -22,16 +22,16 @@ from typing import Dict, Iterator
 from unittest import mock
 
 from tergite_tuner.backend import spi
-from tergite_twin.lab import Lab
+from tergite_twin import TergiteTwin
 
 
 @contextmanager
-def connect_tuner_to_chip(lab: Lab) -> Iterator[None]:
+def connect_tuner_to_chip(twin: TergiteTwin) -> Iterator[None]:
     """While in the context, the currents tergite-tuner sets on its SPI rack's DACs are
     the chip's
 
     Args:
-        lab: the lab of the chip behind the cluster the tuner runs on
+        twin: the twin of the chip and the cluster the tuner runs on
 
     Yields:
         nothing; the tuner's currents reach the chip until the context exits
@@ -44,7 +44,7 @@ def connect_tuner_to_chip(lab: Lab) -> Iterator[None]:
     def set_chip_current(dac: spi.SpiDAC, dac_values: Dict[str, float]) -> None:
         """Sets the DACs' currents on the chip too, as the tuner sets them"""
         for coupler, current in dac_values.items():
-            lab.set_current(coupler, current)
+            twin.set_current(coupler, current)
         set_dac_current(dac, dac_values)
 
     with mock.patch.object(spi.SpiDAC, "set_dac_current", set_chip_current):

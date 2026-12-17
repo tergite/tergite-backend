@@ -7,6 +7,16 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+### Changed
+
+- Changed a simulated device to refuse to start if its quantify config wires the chip to a module that the quantify
+  metadata's cluster lacks; it started all the same
+
+### Fixed
+
+- Fixed a new installation of 2026.12.0-rc.3 failing to start, as it takes tergite-twin 2026.12.3, which replaced the API
+  the backend used
+
 ## [2026.12.0-rc.3] - 2026-12-17
 
 ### Changed

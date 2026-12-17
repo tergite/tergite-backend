@@ -163,7 +163,7 @@ def test_a_chips_recalibration_runs_the_tuner_in_its_real_mode_on_the_chip(
         assert options["cluster_mode"] == MeasurementMode.real
         assert options["coordinator"] is executor._coordinator
         assert isinstance(options["cluster"], TwinCluster)
-        assert options["cluster"]._lab is executor._lab
+        assert options["cluster"] in executor._twin.components.values()
 
     mocker.patch(
         "libs.quantum_executor.quantify.calibrators.tuner.recalibrate",
@@ -180,10 +180,10 @@ def test_the_currents_the_tuner_sets_on_its_spi_rack_reach_the_chip(mocker):
         connect_tuner_to_chip,
     )
 
-    lab = mocker.MagicMock()
+    twin = mocker.MagicMock()
     dac = mocker.MagicMock(is_dummy=True)
 
-    with connect_tuner_to_chip(lab):
+    with connect_tuner_to_chip(twin):
         spi.SpiDAC.set_dac_current(dac, {"q12_q13": 1e-3})
 
-    lab.set_current.assert_called_once_with("q12_q13", 1e-3)
+    twin.set_current.assert_called_once_with("q12_q13", 1e-3)

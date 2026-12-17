@@ -162,16 +162,16 @@ class TunerCalibrator(Calibrator):
         Returns:
             the new calibration
         """
-        is_real = hardware.lab is not None or not hardware.cluster_config.is_dummy
+        is_real = hardware.twin is not None or not hardware.cluster_config.is_dummy
         cluster_mode = MeasurementMode.real if is_real else MeasurementMode.dummy
         logging.info(f"recalibrating {hardware.cluster_name} in {cluster_mode} mode...")
         # without an SPI rack, each coupler sits at its flux offset, as at a current set
         # and watched by hand
         is_following = (
-            hardware.lab is not None and hardware.metadata.get_spi_rack() is not None
+            hardware.twin is not None and hardware.metadata.get_spi_rack() is not None
         )
         chip_connection = (
-            connect_tuner_to_chip(hardware.lab)
+            connect_tuner_to_chip(hardware.twin)
             if is_following
             else contextlib.nullcontext()
         )

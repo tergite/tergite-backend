@@ -13,23 +13,20 @@
 
 from typing import Any
 
-from tergite_twin.lab import Lab
+from tergite_twin.wiring import Wiring
 
-from libs.quantum_executor.quantify.simulated_chip.twin import get_lab
+from libs.quantum_executor.quantify.simulated_chip.twin import get_wiring
 
 
-def get_ground_lab(*args: Any, **kwargs: Any) -> Lab:
-    """Gets the simulated device's lab with its drive and flux lines cut, so that its
+def get_readout_wiring(*args: Any) -> Wiring:
+    """Gets the simulated device's wiring with its drive and flux lines cut, so that its
     clusters run and read out as on the chip, but every transmon stays in its ground
     state and nothing evolves
 
     Args:
-        args: the positional arguments of get_lab
-        kwargs: its keyword arguments
+        args: the arguments of get_wiring
 
     Returns:
-        the lab
+        the wiring
     """
-    lab = get_lab(*args, **kwargs)
-    wiring = lab.wiring.model_copy(update={"drives": {}, "fluxes": {}})
-    return Lab(lab.chip, wiring)
+    return get_wiring(*args).model_copy(update={"drives": {}, "fluxes": {}})

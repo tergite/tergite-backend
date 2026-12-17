@@ -294,7 +294,7 @@ class BragiCalibrator(Calibrator):
             cluster=hardware.hardware_config,
         )
         execution_mode = "dummy" if hardware.cluster_config.is_dummy else "measurement"
-        if hardware.lab is not None:
+        if hardware.twin is not None:
             execution_mode = "simulated"
         with contextlib.ExitStack() as stack:
             agent = stack.enter_context(
