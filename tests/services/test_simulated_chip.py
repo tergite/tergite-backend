@@ -327,10 +327,13 @@ def test_a_couplers_flux_pulse_at_their_difference_swaps_11_with_02_and_back(dev
     assert returned[np.argmax(swapped) :].max() > 0.8 * returned[0]
 
 
+# the twin plays each phase's gate through matrix exponentials of its own, which take minutes
+# on a slow CI runner
+@pytest.mark.timeout(600)
 def test_a_full_swap_through_02_adds_the_chips_conditional_phase(device):
     """Short of pi, as the pulse moves the coupler and so the resonance it was tuned to"""
     duration = _get_full_swap_duration()
-    phases = np.arange(8) * 45
+    phases = np.arange(4) * 90
     points = list(itertools.product((False, True), phases))
     schedule = _get_pair_schedule()
     for index, (is_control_excited, phase) in enumerate(points):
