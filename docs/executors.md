@@ -163,7 +163,7 @@ excited, and a measurement dephases it without collapsing it.
 clusters, in the tuner's real-cluster mode (its dummy mode would fake each node's
 acquisitions), on the twin, or with bragi-quantum in its simulated mode, on the same twin.
 A recalibration sets no coupler's current: the tuner opens the SPI rack but sets no current
-on it, and bragi is given no rack, as [it would ramp every coupler to 0 A](configuration.md#calibrators).
+on it, and bragi is given no rack, as [its nodes need none](configuration.md#calibrators).
 
 **Phase directions.** Each qubit of the chip has its own true `phase_direction`, by default
 that of its LO, as for a device's.

@@ -103,9 +103,9 @@ beside the seed, and starts the next recalibration from them; it writes nothing 
 simulated device, it plays the recalibration on the device's own simulated chip.
 
 A recalibration leaves each coupler at the current it finds it at. So the SPI config is the
-tuner's alone too, and bragi is given no SPI rack: when bragi 1.1.0+nextlabs.2 or older opens
-one, it ramps every coupler to 0 A, which would unpark them all at each scheduled
-recalibration. None of the nodes it runs here needs a coupler's current.
+tuner's alone too, and bragi is given no SPI rack: none of the nodes it runs here needs a
+coupler's current. Before 1.1.0+nextlabs.3 it would also have ramped every coupler to 0 A as
+it opened the rack, and unparked them all at each scheduled recalibration.
 
 #### Phase Directions
 
