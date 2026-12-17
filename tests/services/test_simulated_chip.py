@@ -21,7 +21,6 @@ from typing import Iterator, Optional
 
 import numpy as np
 import pytest
-from qblox_instruments import ClusterType
 from qblox_scheduler.backends.graph_compilation import SerialCompiler
 from qblox_scheduler.backends.qblox_backend import QbloxHardwareCompilationConfig
 from qblox_scheduler.enums import BinMode
@@ -44,8 +43,7 @@ from tergite_twin.chip.resonator import get_transmission
 from libs.device_parameters.dtos import ChipConfig
 from libs.quantum_executor.quantify.simulated_chip.twin import (
     CZ_MIXER_FREQUENCY,
-    create_twin,
-    get_lab,
+    get_twin,
     get_twin_chip,
 )
 from libs.quantum_executor.quantify.utils.config import (
@@ -69,10 +67,6 @@ _HARDWARE_CONFIG = QbloxHardwareCompilationConfig.model_validate(
     )
 )
 _TWIN_CHIP = get_twin_chip(_CHIP)
-_MODULE_TYPES = {
-    "QCM_RF": ClusterType.CLUSTER_QCM_RF,
-    "QRM_RF": ClusterType.CLUSTER_QRM_RF,
-}
 # a chip whose shots tell |1> from |2> apart
 _QUIET_CHIP = _CHIP.model_copy(update={"readout_noise": 2e-4})
 
@@ -418,20 +412,15 @@ def _get_schedule() -> TimeableSchedule:
 def _get_twin(chip: ChipConfig, current: float = 0.0) -> Iterator[ClusterComponent]:
     """Gets the component of a twin of the dummy cluster with the chip behind it, its
     coupler's DC current set, closing the twin after"""
-    lab = get_lab(chip, _HARDWARE_CONFIG, _CLUSTER, seed=5)
-    lab.set_current("q12_q13", current)
-    modules = (
-        QuantifyMetadata.from_yaml(TEST_QUANTIFY_METADATA_FILE).root["clusterA"].modules
-    )
-    cluster = create_twin(
-        _CLUSTER,
-        lab,
-        {
-            int(slot): _MODULE_TYPES[module.instrument_type]
-            for slot, module in modules.items()
-        },
-    )
-    component = ClusterComponent(cluster)
+    metadata = QuantifyMetadata.from_yaml(TEST_QUANTIFY_METADATA_FILE)
+    modules = {
+        int(slot): module.instrument_type
+        for slot, module in metadata.root["clusterA"].modules.items()
+    }
+    twin = get_twin(chip, _HARDWARE_CONFIG, _CLUSTER, modules, seed=5)
+    twin.set_current("q12_q13", current)
+    twin.start()
+    component = ClusterComponent(twin.components[_CLUSTER])
     try:
         yield component
     finally:
@@ -439,7 +428,7 @@ def _get_twin(chip: ChipConfig, current: float = 0.0) -> Iterator[ClusterCompone
         for module in component._cluster_modules.values():
             module.close()
         component.close()
-        cluster.close()
+        twin.stop()
 
 
 def _play(device, chip: ClusterComponent, schedule: TimeableSchedule):

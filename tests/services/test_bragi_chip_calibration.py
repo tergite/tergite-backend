@@ -55,7 +55,7 @@ def run_readout_nodes_alone(monkeypatch):
     )
     monkeypatch.setattr(bragi, "QUBIT_NODES", [(node, False) for node in readout_nodes])
     monkeypatch.setattr(
-        executor_module, "get_lab", functools.partial(executor_module.get_lab, seed=1)
+        executor_module, "get_twin", functools.partial(executor_module.get_twin, seed=1)
     )
 
 

@@ -39,8 +39,7 @@ from qblox_scheduler.instrument_coordinator import InstrumentCoordinator
 from qblox_scheduler.instrument_coordinator.components.qblox import ClusterComponent
 from qblox_scheduler.schedules import TimeableSchedule
 from qcodes import Instrument
-from tergite_twin.instruments import TwinCluster
-from tergite_twin.lab import Lab
+from tergite_twin import TergiteTwin
 from threadpoolctl import threadpool_limits
 
 from libs.device_parameters.dtos import BackendConfig
@@ -58,7 +57,7 @@ from libs.quantum_executor.quantify.defcals import add_pulse_calibration
 from libs.quantum_executor.quantify.device import CORE_ELEMENTS, apply_calibration
 from libs.quantum_executor.quantify.experiments import get_circuit_experiments
 from libs.quantum_executor.quantify.scheduling import get_compilation_config
-from libs.quantum_executor.quantify.simulated_chip.twin import create_twin, get_lab
+from libs.quantum_executor.quantify.simulated_chip.twin import get_twin
 from libs.quantum_executor.quantify.utils.config import (
     InstrumentConfig,
     QuantifyMetadata,
@@ -135,7 +134,7 @@ class QuantifyExecutor(QuantumExecutor):
         OutputDirectoryManager.set_datadir(data_dir)
         super().__init__(data_dir=data_dir, backend_config=backend_config)
         self._experiment_delay = self.quantify_metadata.experiment_delay
-        self._lab = _get_lab(
+        self._twin = _get_twin(
             backend_config, self.quantify_metadata, self.quantify_config
         )
 
@@ -144,7 +143,7 @@ class QuantifyExecutor(QuantumExecutor):
         # behind them, so an executor of other hardware with the same device name never
         # reuses them
         self._instruments_key = str(Path(os.fsdecode(quantify_metadata_file)).resolve())
-        if self._lab is not None:
+        if self._twin is not None:
             self._instruments_key += ":simulated-chip"
         self._coordinator = self._get_coordinator(
             should_reset_clusters=should_reset and is_cluster_reset_allowed
@@ -180,7 +179,7 @@ class QuantifyExecutor(QuantumExecutor):
                 hardware_config=self.quantify_config,
                 quantum_device=self._quantum_device,
                 data_dir=Path(self.data_dir),
-                lab=self._lab,
+                twin=self._twin,
             )
         )
         if isinstance(results, DeviceCalibration):
@@ -314,7 +313,7 @@ class QuantifyExecutor(QuantumExecutor):
         )
         coordinator = InstrumentCoordinator(self.coordinator_name)
         try:
-            for cluster in _create_clusters(self.quantify_metadata, self._lab):
+            for cluster in _create_clusters(self.quantify_metadata, self._twin):
                 if should_reset_clusters:
                     cluster.reset()
                 cluster_component = ClusterComponent(cluster)
@@ -361,16 +360,15 @@ def _save_calibration_seed(calibration: DeviceCalibration, file: Path) -> None:
 
 
 def _create_clusters(
-    metadata: QuantifyMetadata, lab: Optional[Lab]
+    metadata: QuantifyMetadata, twin: Optional[TergiteTwin]
 ) -> List[qblox_instruments.Cluster]:
-    """Creates the clusters the metadata lists, which connects to the real ones, or, with
-    a simulated chip's lab, tergite-twin's twins of them, which play on it"""
+    """Creates the clusters the metadata lists, which connects to the real ones, or starts
+    a simulated device's twin, whose components they are"""
+    if twin is not None:
+        twin.start()
+        return list(twin.components.values())
     return [
-        (
-            _create_cluster(name, conf)
-            if lab is None
-            else create_twin(name, lab, _get_dummy_modules(conf))
-        )
+        _create_cluster(name, conf)
         for name, conf in metadata.root.items()
         if conf.instrument_type == "Cluster"
     ]
@@ -392,7 +390,10 @@ def _create_cluster(name: str, conf: InstrumentConfig) -> qblox_instruments.Clus
     """
     dummy_cfg = None
     if getattr(conf, "is_dummy", False):
-        dummy_cfg = _get_dummy_modules(conf)
+        dummy_cfg = {
+            int(idx): _QBLOX_CLUSTER_TYPE_MAP[module.instrument_type]
+            for idx, module in conf.modules.items()
+        }
 
     return qblox_instruments.Cluster(
         name=name,
@@ -401,23 +402,13 @@ def _create_cluster(name: str, conf: InstrumentConfig) -> qblox_instruments.Clus
     )
 
 
-def _get_dummy_modules(
-    conf: InstrumentConfig,
-) -> Dict[int, qblox_instruments.ClusterType]:
-    """Gets the modules of a dummy cluster of the config, by slot"""
-    return {
-        int(idx): _QBLOX_CLUSTER_TYPE_MAP[module.instrument_type]
-        for idx, module in conf.modules.items()
-    }
-
-
-def _get_lab(
+def _get_twin(
     backend_config: BackendConfig,
     metadata: QuantifyMetadata,
     hardware_config: QbloxHardwareCompilationConfig,
-) -> Optional[Lab]:
-    """Gets the lab of the simulated chip of the backend config's simulator section, behind
-    tergite-twin's digital twin of the metadata's one dummy cluster; none for a device on clusters
+) -> Optional[TergiteTwin]:
+    """Gets the twin of the simulated chip of the backend config's simulator section and the
+    metadata's one dummy cluster; none for a device on clusters
 
     Raises:
         ValueError: a simulated chip plays behind dummy instruments, but {name} is not one
@@ -432,11 +423,11 @@ def _get_lab(
             raise ValueError(
                 f"a simulated chip plays behind dummy instruments, but {name} is not one"
             )
-    clusters = [
-        name
+    clusters = {
+        name: conf
         for name, conf in metadata.root.items()
         if conf.instrument_type == "Cluster"
-    ]
+    }
     if len(clusters) != 1:
         raise ValueError(
             "a simulated chip plays behind one cluster, but the quantify metadata lists "
@@ -445,7 +436,9 @@ def _get_lab(
     # BLAS starts a thread for each core it sees, which, under a CPU quota or beside
     # another simulated device, starve one another on the chip's small matrices
     threadpool_limits(limits=1)
-    return get_lab(simulator.chip, hardware_config, clusters[0])
+    [(name, conf)] = clusters.items()
+    modules = {int(idx): each.instrument_type for idx, each in conf.modules.items()}
+    return get_twin(simulator.chip, hardware_config, name, modules)
 
 
 def _get_recalibration_cluster(
@@ -496,12 +489,11 @@ def _to_acq_index_layout(dataset: xr.Dataset) -> xr.Dataset:
 
 def _close_all_clusters() -> None:
     """Closes every cluster QCoDeS keeps, and the event loops of their transports, their
-    modules' too, which qblox-instruments leaves open, three file descriptors each"""
+    modules' too, which qblox-instruments leaves open, three file descriptors each; a twin's
+    closes its own"""
     loops = [
         loop
-        # QCoDeS lists a class's own instances only, not its subclasses'
-        for kind in (qblox_instruments.Cluster, TwinCluster)
-        for cluster in kind.instances()
+        for cluster in qblox_instruments.Cluster.instances()
         for loop in _get_event_loops(cluster)
     ]
     qblox_instruments.Cluster.close_all()
