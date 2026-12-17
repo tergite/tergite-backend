@@ -7,6 +7,8 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+## [2026.12.0-rc.3] - 2026-12-17
+
 ### Changed
 
 - Changed a simulated device's coupler current to move its qubits' readout resonators too, which split where the coupler
