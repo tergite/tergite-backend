@@ -7,6 +7,8 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+## [2026.12.0-rc.2] - 2026-12-17
+
 ### Added
 
 - Added the `bragi` extra and `BCC_CALIBRATOR="bragi"`, which recalibrates the device with bragi-quantum on its own
