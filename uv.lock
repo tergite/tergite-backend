@@ -2907,8 +2907,8 @@ requires-dist = [
     { name = "starlette", specifier = "~=1.6" },
     { name = "tabulate", specifier = ">=0.9.0" },
     { name = "tergite-tuner", marker = "extra == 'tuner'", specifier = "~=2026.12.1" },
-    { name = "tergite-twin", specifier = "~=2026.12.3" },
-    { name = "threadpoolctl", specifier = ">=3.1" },
+    { name = "tergite-twin", specifier = "~=2026.12.4" },
+    { name = "threadpoolctl", specifier = ">=3.5" },
     { name = "toml", specifier = ">=0.10.2" },
     { name = "uvicorn", specifier = "~=0.46.0" },
     { name = "websockets", specifier = "~=16.0" },
@@ -2960,7 +2960,7 @@ wheels = [
 
 [[package]]
 name = "tergite-twin"
-version = "2026.12.3"
+version = "2026.12.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
@@ -2968,10 +2968,11 @@ dependencies = [
     { name = "qblox-instruments" },
     { name = "qcodes" },
     { name = "scipy" },
+    { name = "threadpoolctl" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c9/91/320d157ad13d9d89bd7487c950a8467217179b6748ba6239892b0d1d3911/tergite_twin-2026.12.3.tar.gz", hash = "sha256:60a1457743c4697cdfa2229d3be038afe266d919c96c815dbc8f97511988bd07", size = 63269, upload-time = "2026-12-17T14:38:08.553Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4d/71/3dff9f4ed795d61ee0e544df039690164f4730a8360eabf87318f4a46160/tergite_twin-2026.12.4.tar.gz", hash = "sha256:29cbfa2d61c856b8fd6c08bff44ecd1eb7245ada53f1291904ff9992d1cd7761", size = 63433, upload-time = "2026-12-17T22:03:47.033Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3b/61/5fe28e2a17ff02928c4bfe9627adede21b241d510e74ccec9990dba2415f/tergite_twin-2026.12.3-py3-none-any.whl", hash = "sha256:ff57f23d5d6f7eaf28fb7b679518a3e1be136706de68a6cf0c6a3fd628073c3b", size = 77305, upload-time = "2026-12-17T14:38:07.781Z" },
+    { url = "https://files.pythonhosted.org/packages/34/89/62b80a476acac3481c34c76e6ee8e44f7cfcf65c833e940985a1ea0da249/tergite_twin-2026.12.4-py3-none-any.whl", hash = "sha256:d5dc8bcf9dfc040e101a17a120cbfe781897a818da3216200973c977d0699b14", size = 77445, upload-time = "2026-12-17T22:03:46.028Z" },
 ]
 
 [[package]]
