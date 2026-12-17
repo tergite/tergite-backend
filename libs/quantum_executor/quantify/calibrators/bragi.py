@@ -13,9 +13,10 @@
 
 bragi runs on the executor's own cluster, coordinator and quantum device, set up from the
 backend's own configs: the quantify config is its cluster config, the seed's calibration
-the device's state, and the backend's device and SPI configs, where they exist, fill in
-rough parameters and each coupler's DAC. The node config is tergite-tuner's alone: bragi
-sweeps as its node registry says. Its results stay in memory, and the backend keeps them
+the device's state, and the backend's device config, where it exists, fills in rough
+parameters. The node and SPI configs are tergite-tuner's alone: bragi sweeps as its node
+registry says, and gets no SPI rack, as it would ramp every coupler on it to its own
+parking current, 0 A by default. Its results stay in memory, and the backend keeps them
 beside the seed, to start the next recalibration from.
 """
 
@@ -24,15 +25,10 @@ import logging
 import math
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Literal, Mapping, Optional, Tuple
-from unittest import mock
+from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple
 
 import toml
-from bragi_quantum.api.instruments import (
-    attach_hardware_agent,
-    create_spi_dac,
-    create_spi_rack,
-)
+from bragi_quantum.api.instruments import attach_hardware_agent
 from bragi_quantum.api.orchestra import CalibrationOrchestrator
 from bragi_quantum.api.setup_config import SetupConfig
 from bragi_quantum.datalayer.managing.session import SessionOptions
@@ -43,8 +39,6 @@ from bragi_quantum.datalayer.models.coupler import (
 )
 from bragi_quantum.datalayer.models.device import DeviceConfiguration
 from bragi_quantum.datalayer.models.qubit import ExtendedTransmon
-from bragi_quantum.datalayer.models.spi import SpiConfig
-from bragi_quantum.datalayer.utils.device.spi import SpiDAC
 from bragi_quantum.experiments.node_graph import CalibrationGraph, NodeRun
 from bragi_quantum.experiments.node_names import NodeName
 from bragi_quantum.experiments.registry import load_node_registry
@@ -57,7 +51,6 @@ from bragi_quantum.experiments.results import (
 from qblox_scheduler.backends.graph_compilation import OperationCompilationConfig
 from qblox_scheduler.device_under_test.quantum_device import QuantumDevice
 from qblox_scheduler.structure.model import Numbers, Parameter
-from tergite_twin.lab import Lab
 
 from libs.device_parameters import BackendConfig, DeviceCalibration
 from libs.device_parameters.dtos import (
@@ -226,13 +219,12 @@ class BragiCalibrator(Calibrator):
     def __init__(self, files: CalibrationFiles):
         """
         Args:
-            files: the backend's calibration files; the device and SPI configs are
-                read where they exist
+            files: the backend's calibration files; the device config is read where
+                it exists
         """
         self.files = files
         self.results_file = files.seed_file.with_suffix(".bragi.json")
         self.device_config = read_toml(files.device_config)
-        self.spi_config = read_spi_config(files.spi_config)
 
     def get_rough_parameters(self, name: str, is_coupler: bool) -> Dict[str, Any]:
         """Gets the parameters the backend's device config gives an element, those of
@@ -300,7 +292,6 @@ class BragiCalibrator(Calibrator):
             name=backend_config.general_config.name,
             device=DeviceConfiguration.from_device(hardware.quantum_device),
             cluster=hardware.hardware_config,
-            spi=self.spi_config,
         )
         execution_mode = "dummy" if hardware.cluster_config.is_dummy else "measurement"
         if hardware.lab is not None:
@@ -313,13 +304,11 @@ class BragiCalibrator(Calibrator):
                     hardware.coordinator,
                 )
             )
-            spi_dac_handler = stack.enter_context(open_spi_dac(hardware, setup))
             orchestrator = stack.enter_context(
                 CalibrationOrchestrator(
                     config=setup,
                     hardware_agent=agent,
                     device=hardware.quantum_device,
-                    spi_dac_handler=spi_dac_handler,
                     start_from=self._read_previous_results(hardware.quantum_device),
                     name=SESSION_NAME,
                 )
@@ -555,30 +544,6 @@ def get_cz_transition(name: str, parameters: Mapping[str, Any]) -> CZTransition:
     return "20" if is_parent_control == is_control_excited else "02"
 
 
-def read_spi_config(spi_config: Path) -> Optional[SpiConfig]:
-    """Reads each coupler's DAC from the backend's SPI config
-
-    Args:
-        spi_config: the SPI config, of a table per coupler; none if it does not exist
-
-    Returns:
-        bragi's SPI config, or none
-    """
-    channels = read_toml(spi_config)
-    if not channels:
-        return None
-    return SpiConfig.model_validate(
-        {
-            coupler: {
-                key: value
-                for key, value in channel.items()
-                if key in ("spi_module_number", "dac_name")
-            }
-            for coupler, channel in channels.items()
-        }
-    )
-
-
 def get_coupler_roles(device_config: Mapping[str, Any]) -> Dict[str, Tuple[str, str]]:
     """Gets each coupler's control and target qubits, as the backend's device config gives
     them, those of couplers it gives none left out
@@ -652,39 +617,6 @@ def read_toml(file: Path) -> Dict[str, Any]:
         its content; none if it does not exist
     """
     return toml.load(file) if Path(file).exists() else {}
-
-
-@contextlib.contextmanager
-def open_spi_dac(
-    hardware: CalibrationHardware, setup: SetupConfig
-) -> Iterator[Optional[SpiDAC]]:
-    """Opens the SPI rack the quantify metadata lists, with a DAC for each coupler of
-    the SPI config, and closes it when the context exits
-
-    Args:
-        hardware: the executor's instruments, and the metadata that lists the rack
-        setup: bragi's setup, with the SPI config
-
-    Yields:
-        the rack's DAC handler; none without a rack, an SPI config or a coupler
-    """
-    rack_config = hardware.metadata.get_spi_rack()
-    if rack_config is None or setup.spi is None or not hardware.quantum_device.edges:
-        yield None
-        return
-    is_dummy = bool(rack_config.is_dummy)
-    rack = create_spi_rack(
-        str(rack_config.port),
-        is_dummy=is_dummy,
-        name=f"{hardware.backend_config.general_config.name}_spi_rack",
-    )
-    try:
-        with _connect_dac_to_chip(hardware.lab):
-            yield create_spi_dac(
-                setup, hardware.quantum_device, rack, is_dummy=is_dummy
-            )
-    finally:
-        rack.close()
 
 
 def _get_flat_parameters(values: Mapping[str, Any], prefix: str = "") -> Dict[str, Any]:
@@ -806,23 +738,3 @@ def _get_failure_message(report: NodeRunReport) -> str:
         outcome for outcome in report.outcomes if outcome.status == NodeStatus.FAILED
     )
     return f"bragi's {failed.node} failed on {failed.elements}: {failed.error}"
-
-
-@contextlib.contextmanager
-def _connect_dac_to_chip(lab: Optional[Lab]) -> Iterator[None]:
-    """While in the context, the DC currents bragi sets on its SPI rack's DACs, from its
-    parking of the couplers on, move those of the lab's chip, if there is one"""
-    if lab is None:
-        yield
-        return
-    set_dac_currents = SpiDAC.set_dac_currents
-
-    def set_chip_currents(
-        handler: SpiDAC, dac_values: Dict[str, float], *args: Any, **kwargs: Any
-    ) -> None:
-        for coupler, current in dac_values.items():
-            lab.set_current(coupler, current)
-        set_dac_currents(handler, dac_values, *args, **kwargs)
-
-    with mock.patch.object(SpiDAC, "set_dac_currents", set_chip_currents):
-        yield

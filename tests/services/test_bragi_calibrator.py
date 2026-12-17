@@ -11,6 +11,7 @@
 # that they have been altered from the originals.
 """Tests of how the bragi calibrator maps the backend's configs onto bragi-quantum's"""
 
+import shutil
 from pathlib import Path
 from typing import Any, Dict
 
@@ -18,15 +19,19 @@ import pytest
 import toml
 
 from libs.device_parameters import BackendConfig, DeviceCalibration
+from tests.utils.chips import get_chip_executor
 from tests.utils.circuits import get_gate_level_seed
 from tests.utils.env import TEST_BACKEND_SETTINGS_FILE, TEST_CALIBRATION_SPI_CONFIG_FILE
+from tests.utils.fixtures import get_fixture_path
 
 pytest.importorskip("bragi_quantum")
 
+from bragi_quantum.api.orchestra import CalibrationOrchestrator  # noqa: E402
 from bragi_quantum.experiments.results import (  # noqa: E402
     CalibrationResults,
     DeviceState,
 )
+from qblox_instruments import SpiRack  # noqa: E402
 from qblox_scheduler.device_under_test.quantum_device import (  # noqa: E402
     QuantumDevice,
 )
@@ -39,7 +44,6 @@ from libs.quantum_executor.quantify.calibrators.bragi import (  # noqa: E402
     get_calibration_graph,
     get_cz_transition,
     get_node_runs,
-    read_spi_config,
     set_acquisition_channels,
     set_readout_starts,
     to_device_calibration,
@@ -215,14 +219,24 @@ def test_rough_parameters_reach_the_device_where_its_calibration_has_none(
     assert q13.measure.pulse_amp == calibrated.resonators[1].pulse_amplitude.value
 
 
-def test_the_spi_config_gives_bragi_each_couplers_dac_alone(tmp_path):
-    spi_config = read_spi_config(Path(TEST_CALIBRATION_SPI_CONFIG_FILE))
+def test_a_recalibration_opens_no_spi_rack_so_the_couplers_keep_their_currents(
+    tmp_path, mocker
+):
+    seed_file = tmp_path / "seed.toml"
+    shutil.copy(get_fixture_path("sim_2q.seed.toml"), seed_file)
+    opened = mocker.spy(SpiRack, "__init__")
+    mocker.patch.object(
+        CalibrationOrchestrator, "run_nodes", side_effect=InterruptedError
+    )
+    executor = get_chip_executor(tmp_path, seed_file, calibrator="bragi")
 
-    assert spi_config.model_dump() == {
-        "q12_q13": {"spi_module_number": 1, "dac_name": "dac1"},
-        "q12_q14": {"spi_module_number": 1, "dac_name": "dac2"},
-    }
-    assert read_spi_config(tmp_path / "missing.toml") is None
+    try:
+        with pytest.raises(InterruptedError):
+            executor.recalibrate()
+    finally:
+        executor.close()
+
+    opened.assert_not_called()
 
 
 @pytest.mark.parametrize("transition", ["20", "02"])
