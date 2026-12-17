@@ -2906,7 +2906,7 @@ requires-dist = [
     { name = "sqlmodel", specifier = "~=0.0.24" },
     { name = "starlette", specifier = "~=1.6" },
     { name = "tabulate", specifier = ">=0.9.0" },
-    { name = "tergite-tuner", marker = "extra == 'tuner'", specifier = "~=2026.12.0" },
+    { name = "tergite-tuner", marker = "extra == 'tuner'", specifier = "~=2026.12.1" },
     { name = "tergite-twin", specifier = "~=2026.12.1" },
     { name = "threadpoolctl", specifier = ">=3.1" },
     { name = "toml", specifier = ">=0.10.2" },
@@ -2932,7 +2932,7 @@ dev = [
 
 [[package]]
 name = "tergite-tuner"
-version = "2026.12.0"
+version = "2026.12.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cf-xarray" },
@@ -2953,9 +2953,9 @@ dependencies = [
     { name = "tomlkit" },
     { name = "xarray" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/54/40/9ea92b599e0ebcc2f3adc5af52afb8dfb42d3d8450e93c0cf5025bfc289d/tergite_tuner-2026.12.0.tar.gz", hash = "sha256:79c1aa0389a7a504564e1f8a3c6803e2d98f9f3fc258dba37350eccecbaeea39", size = 247350, upload-time = "2026-12-16T16:59:53.413Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/21/db/462d166dd68f7e3be7b54f3af09b135472267c928f82d3101aecdac31480/tergite_tuner-2026.12.1.tar.gz", hash = "sha256:94195a1f30c8a416d0e570bf0c04e87c833db38bb9ce35994780f7fd5c7d6c4e", size = 247726, upload-time = "2026-12-17T11:34:23.18Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/77/1a/98b951615bb4ea7b05071e84a67cc9c6edfea80a601ae057a5afc93185e9/tergite_tuner-2026.12.0-py3-none-any.whl", hash = "sha256:ec7d8aa10dfba489d8262e6e6efc5c4472a3a8f1159459b3afed72c50fc771a7", size = 222339, upload-time = "2026-12-16T16:59:52.259Z" },
+    { url = "https://files.pythonhosted.org/packages/fe/01/5b65b2f263d7622107f8f2766991e537b433bafdba5c45efaa98761306f4/tergite_tuner-2026.12.1-py3-none-any.whl", hash = "sha256:f13f0aaed622126ae3c4f312e31c20431b9b1f179823d7fe2f297024f94fce58", size = 222669, upload-time = "2026-12-17T11:34:22.17Z" },
 ]
 
 [[package]]

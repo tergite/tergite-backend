@@ -80,7 +80,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # the calibrators the device recalibrates with, as the setting calibrator chooses
-tuner = ["tergite-tuner~=2026.12.0"]
+tuner = ["tergite-tuner~=2026.12.1"]
 bragi = ["bragi-quantum~=1.1"]
 
 [dependency-groups]

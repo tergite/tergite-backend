@@ -7,6 +7,11 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed a recalibration with tergite-tuner taking every coupler to -25 mA if the SPI rack had been restarted, as it set
+  the range of the rack's outputs; it now keeps their currents
+
 ## [2026.12.0-rc.2] - 2026-12-17
 
 ### Added
