@@ -156,6 +156,32 @@ def test_bragis_coupler_nodes_run_each_couplers_transition(calibrator, backend_c
         assert parameters.for_coupler("q12_q13").cz_transition == "02"
 
 
+@pytest.mark.parametrize(
+    "cz_duration, expected",
+    [
+        (300e-9, 150e-9),
+        (295e-9, 148e-9),
+        # bragi's own, as the coupler has no CZ to halve
+        (0.0, 100e-9),
+    ],
+)
+def test_bragi_looks_for_a_cz_with_a_pulse_of_half_its_duration(
+    calibrator, backend_config, cz_duration, expected
+):
+    device = QuantumDevice(f"test_bragi_half_of_{cz_duration * 1e9:.0f}")
+    apply_calibration(
+        device, backend_config, BRAGI_ELEMENTS, calibrator.get_rough_parameters
+    )
+    # as the chevron leaves it, which runs before
+    device.edges["q12_q13"].cz.square_duration = cz_duration
+
+    node = get_calibration_graph(device).nodes["cz_parametrization"]
+    parameters = node.create().parameters.for_coupler("q12_q13")
+
+    assert parameters.cz_pulse_duration == pytest.approx(expected)
+    assert parameters.amplitude_max == 0.7
+
+
 def test_each_transmon_reads_out_on_an_acquisition_channel_of_its_own(backend_config):
     device = QuantumDevice("test_bragi_acquisition_channels")
     apply_calibration(device, backend_config, BRAGI_ELEMENTS)

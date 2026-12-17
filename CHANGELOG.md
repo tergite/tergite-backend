@@ -10,7 +10,8 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 ### Added
 
 - Added the `bragi` extra and `BCC_CALIBRATOR="bragi"`, which recalibrates the device with bragi-quantum on its own
-  cluster and quantum device, from the tuner's device and SPI configs
+  cluster and quantum device, from the tuner's device and SPI configs, and looks for a CZ's frequency and amplitude with
+  a pulse of half the CZ's duration
 - Added bragi-quantum to the installers, and its wheels to each release, as it is not on PyPI yet
 - Added `phase_directions` to the device config, where a phase shift moves each qubit's carrier, `"ahead"` or
   `"behind"`, which jobs and both calibrators follow; it was fixed by the side the drive's LO sits on, and replaces

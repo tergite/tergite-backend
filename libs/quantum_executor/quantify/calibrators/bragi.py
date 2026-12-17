@@ -123,6 +123,9 @@ DEVICE_CONFIG_ALIASES = {
     "VNA_f12_frequency": "clock_freqs.f12",
     "VNA_frequency": "clock_freqs.readout",
 }
+# the highest amplitude of the sweep that finds a CZ's, the most bragi plays: the peak it
+# fits has to lie inside the sweep
+MAX_CZ_AMPLITUDE = 0.7
 SESSION_NAME = "recalibration"
 # which qubit of a coupler its CZ takes to |2>, as bragi names it: the first of the
 # coupler's name by 20, the second by 02
@@ -321,20 +324,31 @@ class BragiCalibrator(Calibrator):
                     name=SESSION_NAME,
                 )
             )
-            return orchestrator.run_nodes(
-                get_node_runs(
-                    device_config.qubit_ids,
-                    get_coupler_names(backend_config),
-                    fixed_duration_couplers=device_config.fixed_duration_couplers,
-                ),
-                qubits=device_config.qubit_ids,
-                couplers=get_coupler_names(backend_config),
-                graph=get_calibration_graph(hardware.quantum_device),
-                force=True,
-                session_options=SessionOptions(
-                    session_name=SESSION_NAME, execution_mode=execution_mode
-                ),
+            session = stack.enter_context(
+                orchestrator.calibration_session(
+                    SessionOptions(
+                        session_name=SESSION_NAME, execution_mode=execution_mode
+                    )
+                )
             )
+            node_runs = get_node_runs(
+                device_config.qubit_ids,
+                get_coupler_names(backend_config),
+                fixed_duration_couplers=device_config.fixed_duration_couplers,
+            )
+            for node_run in node_runs:
+                # a node's parameters may depend on what the nodes before it found
+                report = orchestrator.run_nodes(
+                    [node_run],
+                    qubits=device_config.qubit_ids,
+                    couplers=get_coupler_names(backend_config),
+                    graph=get_calibration_graph(hardware.quantum_device),
+                    force=True,
+                    session=session,
+                )
+                if not report.is_successful:
+                    break
+            return report
 
     def _read_previous_results(
         self, device: QuantumDevice
@@ -472,7 +486,8 @@ def set_acquisition_channels(device: QuantumDevice) -> None:
 
 
 def get_calibration_graph(device: QuantumDevice) -> CalibrationGraph:
-    """Gets bragi's node definitions, its coupler nodes' with each coupler's transition
+    """Gets bragi's node definitions, its coupler nodes' with the parameters that each
+    coupler's present CZ gives them
 
     Args:
         device: the quantum device, with its coupler edges
@@ -480,7 +495,6 @@ def get_calibration_graph(device: QuantumDevice) -> CalibrationGraph:
     Returns:
         the graph of the definitions
     """
-    transitions = {name: edge.cz.transition for name, edge in device.edges.items()}
     definitions = load_node_registry()
     return CalibrationGraph.from_registry(
         nodes=[
@@ -488,12 +502,40 @@ def get_calibration_graph(device: QuantumDevice) -> CalibrationGraph:
                 definitions[node],
                 parameters={
                     **definitions[node].parameters,
-                    "custom_parameters": {"cz_transition": transitions},
+                    "custom_parameters": get_coupler_parameters(node, device),
                 },
             )
             for node in FIXED_DURATION_COUPLER_NODES
         ]
     )
+
+
+def get_coupler_parameters(
+    node: str, device: QuantumDevice
+) -> Dict[str, Dict[str, Any]]:
+    """Gets what a coupler node is told of each coupler's CZ
+
+    A CZ takes |11> to |2> and back, so the pulse that takes it there, whose peak
+    CZ_PARAMETRIZATION looks for, is half as long.
+
+    Args:
+        node: the node's name
+        device: the quantum device, with its coupler edges
+
+    Returns:
+        each parameter's value by the coupler's name
+    """
+    edges = device.edges
+    parameters = {"cz_transition": {k: v.cz.transition for k, v in edges.items()}}
+    if node == NodeName.CZ_PARAMETRIZATION:
+        parameters["amplitude_max"] = {name: MAX_CZ_AMPLITUDE for name in edges}
+        parameters["cz_pulse_duration"] = {
+            name: round(edge.cz.square_duration / 2 * 1e9) * 1e-9
+            for name, edge in edges.items()
+            # a coupler without a CZ yet is swept with bragi's own pulse
+            if edge.cz.square_duration > 0
+        }
+    return parameters
 
 
 def get_cz_transition(name: str, parameters: Mapping[str, Any]) -> CZTransition:
