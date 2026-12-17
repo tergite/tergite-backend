@@ -31,8 +31,9 @@ from tests.utils.chips import (
 )
 from tests.utils.fixtures import get_fixture_path
 
-# the recalibration on fewer points takes some six minutes alone
-_TIMEOUT = 1800
+# the recalibration on fewer points takes some 17 minutes alone with OpenBLAS, as on Linux,
+# and longer on a slow CI runner
+_TIMEOUT = 3000
 # on the tuner's own points it takes some 25 minutes
 _FULL_TIMEOUT = 7200
 
