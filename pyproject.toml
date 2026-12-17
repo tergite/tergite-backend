@@ -68,7 +68,7 @@ dependencies = [
     "qblox-scheduler==1.0.0b6",
     "qblox-instruments~=1.3.1",
     # the simulated devices' chip and cluster
-    "tergite-twin~=2026.12.1",
+    "tergite-twin~=2026.12.2",
     "numpy>=2.0",
     # Fixing networkx to the last usable one; can be changed when code is updated
     "networkx~=3.4.2",
@@ -80,7 +80,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # the calibrators the device recalibrates with, as the setting calibrator chooses
-tuner = ["tergite-tuner~=2026.12.0"]
+tuner = ["tergite-tuner~=2026.12.1"]
 bragi = ["bragi-quantum~=1.1"]
 
 [dependency-groups]
@@ -114,7 +114,7 @@ Changelog = "https://github.com/tergite/tergite-backend/blob/main/CHANGELOG.md"
 
 [tool.uv.sources]
 # until a release of it is on PyPI; uv takes the members of its workspace from the same commit
-bragi-quantum = { git = "ssh://git@gitlab.quantum.chalmersnextlabs.se/chalmersnextlabs-quantum/bragi-quantum.git", tag = "v1.1.0+nextlabs.2" }
+bragi-quantum = { git = "ssh://git@gitlab.quantum.chalmersnextlabs.se/chalmersnextlabs-quantum/bragi-quantum.git", tag = "v1.1.0+nextlabs.3" }
 
 [tool.uv]
 # qblox-scheduler caps pyqt5-qt5 at 5.15.2 on Windows, which uv would otherwise take on
