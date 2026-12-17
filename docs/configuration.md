@@ -96,12 +96,16 @@ copy of bragi-quantum. It reads the tuner's device config: its rough parameters,
 names it gives them, where the seed has no calibration. A coupler's `control_qubit`,
 `target_qubit` and `cz_phase_path` in the device config say which of its qubits the CZ takes
 to |2>: the control by `via_20`, the target by `via_02`, or the first of its name if they
-are left out. The node and SPI configs are the tuner's alone: a recalibration leaves each
-coupler at the current it finds it at, and bragi sweeps as its own node registry says, but
-for the CZ's frequency and amplitude, which it looks for with a pulse of half the CZ's
-duration, up to an amplitude of 0.7. bragi keeps its results in `{seed}.bragi.json`, beside
-the seed, and starts the next recalibration from them; it writes nothing else. On a
+are left out. The node config is the tuner's alone: bragi sweeps as its own node registry
+says, but for the CZ's frequency and amplitude, which it looks for with a pulse of half the
+CZ's duration, up to an amplitude of 0.7. bragi keeps its results in `{seed}.bragi.json`,
+beside the seed, and starts the next recalibration from them; it writes nothing else. On a
 simulated device, it plays the recalibration on the device's own simulated chip.
+
+A recalibration leaves each coupler at the current it finds it at. So the SPI config is the
+tuner's alone too, and bragi is given no SPI rack: when bragi 1.1.0+nextlabs.2 or older opens
+one, it ramps every coupler to 0 A, which would unpark them all at each scheduled
+recalibration. None of the nodes it runs here needs a coupler's current.
 
 #### Phase Directions
 
