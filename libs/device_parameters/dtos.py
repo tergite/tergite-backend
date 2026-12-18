@@ -1020,6 +1020,8 @@ class SimulatorConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     chip: ChipConfig
+    # seeds its shots' levels and noise, so that its runs repeat; fresh on each start if none
+    seed: Optional[int] = None
 
     @model_validator(mode="before")
     @classmethod
