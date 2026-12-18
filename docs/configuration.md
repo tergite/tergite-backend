@@ -199,8 +199,8 @@ refused.
   frequencies with it; without one, each coupler sits at its `flux_offset`, as at a current
   set and watched by hand.
 - A measurement dephases the transmon without collapsing it.
-- Its shots' levels and noise are fresh each time the device starts, unless the `[simulator]`
-  section sets a `seed`, with which its runs repeat.
+- Its shots' levels and noise are fresh each time the device starts, unless the chip sets a
+  `noise_seed`, with which its runs repeat.
 - It recalibrates with tergite-tuner as a chip on clusters does, from its tuner configs:
   the device config's VNA frequencies are the rough guesses the tuner sweeps around, so the
   chip's true frequencies must lie within its sweeps of them.
@@ -212,6 +212,8 @@ refused.
 readout_noise = 0.0067
 # whether coupled transmons pick up their static ZZ while idle
 should_simulate_static_zz = true
+# repeats its shots' levels and noise on every start; fresh each time if left out
+noise_seed = 1
 
 [simulator.chip.qubits.q12]
 frequency = 4.5116e9        # Hz, of |0> to |1>

@@ -2907,7 +2907,7 @@ requires-dist = [
     { name = "starlette", specifier = "~=1.6" },
     { name = "tabulate", specifier = ">=0.9.0" },
     { name = "tergite-tuner", marker = "extra == 'tuner'", specifier = "~=2026.12.1" },
-    { name = "tergite-twin", specifier = "~=2026.12.4" },
+    { name = "tergite-twin", specifier = "~=2026.12.5" },
     { name = "threadpoolctl", specifier = ">=3.5" },
     { name = "toml", specifier = ">=0.10.2" },
     { name = "uvicorn", specifier = "~=0.46.0" },
@@ -2960,7 +2960,7 @@ wheels = [
 
 [[package]]
 name = "tergite-twin"
-version = "2026.12.4"
+version = "2026.12.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
@@ -2970,9 +2970,9 @@ dependencies = [
     { name = "scipy" },
     { name = "threadpoolctl" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4d/71/3dff9f4ed795d61ee0e544df039690164f4730a8360eabf87318f4a46160/tergite_twin-2026.12.4.tar.gz", hash = "sha256:29cbfa2d61c856b8fd6c08bff44ecd1eb7245ada53f1291904ff9992d1cd7761", size = 63433, upload-time = "2026-12-17T22:03:47.033Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4f/9b/6493127c7b15c2d3553b6efccdfe03afa07fbe6e8a979ef8602630620ed6/tergite_twin-2026.12.5.tar.gz", hash = "sha256:1698fb200892d8ba70b5dba73f8b2e2c9f045a42b9aa8402c2499147457c2c14", size = 63502, upload-time = "2026-12-18T16:17:44.537Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/34/89/62b80a476acac3481c34c76e6ee8e44f7cfcf65c833e940985a1ea0da249/tergite_twin-2026.12.4-py3-none-any.whl", hash = "sha256:d5dc8bcf9dfc040e101a17a120cbfe781897a818da3216200973c977d0699b14", size = 77445, upload-time = "2026-12-17T22:03:46.028Z" },
+    { url = "https://files.pythonhosted.org/packages/d4/26/caccfd4ef749fbc7866c79723085671c0db7f9081b417f76873227144183/tergite_twin-2026.12.5-py3-none-any.whl", hash = "sha256:6f318d070333f11c73e420386640019b41f6248fb3f830426aec24e2a9085380", size = 77463, upload-time = "2026-12-18T16:17:43.664Z" },
 ]
 
 [[package]]

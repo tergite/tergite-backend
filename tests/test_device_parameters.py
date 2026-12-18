@@ -207,13 +207,20 @@ def test_a_simulator_section_takes_a_chip():
     }
 
 
-def test_a_simulator_section_takes_a_seed():
+def test_a_simulated_chip_takes_a_noise_seed():
     config = BackendConfig.from_toml(
         get_fixture_path("backend_config.simq1.toml"),
         get_fixture_path("dummy_quantify.seed.toml"),
     )
 
-    assert config.simulator.seed == 1
+    assert config.simulator.chip.noise_seed == 1
+
+
+def test_a_simulator_section_refuses_a_seed_of_its_own():
+    chip = get_chip_config().model_dump()
+
+    with pytest.raises(ValueError, match="its chip's noise_seed"):
+        SimulatorConfig.model_validate({"chip": chip, "seed": 1})
 
 
 @pytest.mark.parametrize(

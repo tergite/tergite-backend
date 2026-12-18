@@ -7,6 +7,16 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+### Changed
+
+- Changed a simulated device's `seed` into its chip's `noise_seed`, under `[simulator.chip]`, so that the chip's section
+  says all it does; a `seed` in `[simulator]` is now refused, naming where it went
+
+### Fixed
+
+- Fixed a new installation of 2026.12.0-rc.4 failing to start a simulated device, as it takes tergite-twin 2026.12.5,
+  which moved the twin's seed onto its chip
+
 ## [2026.12.0-rc.4] - 2026-12-17
 
 ### Added

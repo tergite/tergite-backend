@@ -12,7 +12,6 @@
 """The CZ of the 2-qubit simulator, calibrated by bragi-quantum as the backend recalibrates a
 chip, and the Bell state gate-level jobs make with it"""
 
-import functools
 import math
 from pathlib import Path
 from typing import Dict, List
@@ -20,7 +19,6 @@ from typing import Dict, List
 import pytest
 import toml
 
-from libs.quantum_executor.quantify import executor as executor_module
 from tests.utils.chips import (
     BELL_STATE,
     BELL_STATE_SHARES,
@@ -46,17 +44,13 @@ _PHASE_NODES = (NodeName.CZ_PHASES_LOCAL, NodeName.CZ_PHASES_LOCAL_SWAP)
 
 @pytest.fixture(autouse=True)
 def run_readout_nodes_alone(monkeypatch):
-    """Runs of the qubit nodes those the coupler's need, on a chip of the same noise each
-    time"""
+    """Runs of the qubit nodes those the coupler's need"""
     readout_nodes = (
         NodeName.RESONATOR_SPECTROSCOPY,
         NodeName.RESONATOR_SPECTROSCOPY_1,
         NodeName.RO_AMPLITUDE_OPTIMIZATION_2STATE,
     )
     monkeypatch.setattr(bragi, "QUBIT_NODES", [(node, False) for node in readout_nodes])
-    monkeypatch.setattr(
-        executor_module, "get_twin", functools.partial(executor_module.get_twin, seed=1)
-    )
 
 
 @pytest.mark.timeout(600)

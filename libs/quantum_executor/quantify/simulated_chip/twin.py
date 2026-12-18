@@ -36,7 +36,6 @@ def get_twin(
     hardware_config: QbloxHardwareCompilationConfig,
     cluster: str,
     modules: Mapping[int, ModuleType],
-    seed: Optional[int] = None,
 ) -> TergiteTwin:
     """Gets the twin of the chip and the cluster, wired as the hardware config connects them
 
@@ -45,7 +44,6 @@ def get_twin(
         hardware_config: the device's hardware config
         cluster: the name of the cluster the chip is behind
         modules: the type of each of the cluster's modules, by slot
-        seed: seeds the shots' levels and noise; fresh if none
 
     Returns:
         the twin, its cluster closed until it starts
@@ -59,7 +57,6 @@ def get_twin(
             cluster: TwinCluster(get_twin_chip(chip, hardware_config), modules)
         },
         wiring=get_wiring(chip, hardware_config, cluster),
-        seed=seed,
     )
 
 
@@ -90,6 +87,7 @@ def get_twin_chip(
             for name, coupler in chip.couplers.items()
         },
         should_simulate_static_zz=chip.should_simulate_static_zz,
+        noise_seed=chip.noise_seed,
     )
 
 

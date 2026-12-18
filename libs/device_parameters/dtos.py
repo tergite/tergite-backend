@@ -986,6 +986,9 @@ class ChipConfig(BaseModel):
     readout_noise: _NonNegative
     # whether two coupled transmons pick up their parked coupler's static ZZ while idle
     should_simulate_static_zz: bool = True
+    # seeds which level each shot reads and the noise on it, so that its runs repeat;
+    # fresh on each start if none
+    noise_seed: Optional[int] = None
 
     @model_validator(mode="after")
     def check_elements(self) -> Self:
@@ -1020,8 +1023,6 @@ class SimulatorConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     chip: ChipConfig
-    # seeds its shots' levels and noise, so that its runs repeat; fresh on each start if none
-    seed: Optional[int] = None
 
     @model_validator(mode="before")
     @classmethod
@@ -1042,6 +1043,27 @@ class SimulatorConfig(BaseModel):
             raise ValueError(
                 "a simulator section takes a chip, its readout_iq and readout_noise "
                 "going with the QuTiP simulators; see docs/configuration.md"
+            )
+        return data
+
+    @model_validator(mode="before")
+    @classmethod
+    def check_moved_seed(cls, data: Any) -> Any:
+        """Refuses a seed of the simulator section, which is its chip's noise_seed
+
+        Args:
+            data: the raw simulator section
+
+        Returns:
+            the section
+
+        Raises:
+            ValueError: a simulator section's seed is its chip's noise_seed
+        """
+        if isinstance(data, dict) and "seed" in data:
+            raise ValueError(
+                "a simulator section's seed is its chip's noise_seed, under "
+                "[simulator.chip]; see docs/configuration.md"
             )
         return data
 

@@ -68,7 +68,7 @@ dependencies = [
     "qblox-scheduler==1.0.0b6",
     "qblox-instruments~=1.3.1",
     # the simulated devices' chip and cluster
-    "tergite-twin~=2026.12.4",
+    "tergite-twin~=2026.12.5",
     "numpy>=2.0",
     # Fixing networkx to the last usable one; can be changed when code is updated
     "networkx~=3.4.2",
