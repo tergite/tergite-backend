@@ -7,6 +7,8 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [Unreleased]
 
+## [2026.12.0-rc.5] - 2026-12-18
+
 ### Changed
 
 - Changed a simulated device's `seed` into its chip's `noise_seed`, under `[simulator.chip]`, so that the chip's section

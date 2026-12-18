@@ -2832,7 +2832,7 @@ wheels = [
 
 [[package]]
 name = "tergite-backend"
-version = "2026.12.0rc4"
+version = "2026.12.0rc5"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
