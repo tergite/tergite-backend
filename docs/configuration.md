@@ -199,6 +199,8 @@ refused.
   frequencies with it; without one, each coupler sits at its `flux_offset`, as at a current
   set and watched by hand.
 - A measurement dephases the transmon without collapsing it.
+- Its shots' levels and noise are fresh each time the device starts, unless the `[simulator]`
+  section sets a `seed`, with which its runs repeat.
 - It recalibrates with tergite-tuner as a chip on clusters does, from its tuner configs:
   the device config's VNA frequencies are the rough guesses the tuner sweeps around, so the
   chip's true frequencies must lie within its sweeps of them.

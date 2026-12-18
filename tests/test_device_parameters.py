@@ -207,6 +207,15 @@ def test_a_simulator_section_takes_a_chip():
     }
 
 
+def test_a_simulator_section_takes_a_seed():
+    config = BackendConfig.from_toml(
+        get_fixture_path("backend_config.simq1.toml"),
+        get_fixture_path("dummy_quantify.seed.toml"),
+    )
+
+    assert config.simulator.seed == 1
+
+
 @pytest.mark.parametrize(
     "change, error",
     [

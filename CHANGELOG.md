@@ -9,6 +9,11 @@ and this project follows versions of format `{year}.{month}.{patch_number}`.
 
 ## [2026.12.0-rc.4] - 2026-12-17
 
+### Added
+
+- Added a `seed` to a simulated device's `[simulator]` section, with which its runs repeat; its shots were fresh on every
+  start, so a recalibration on it could fail now and then
+
 ### Changed
 
 - Changed a simulated device to refuse to start if its quantify config wires the chip to a module that the quantify
