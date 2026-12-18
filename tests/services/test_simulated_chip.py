@@ -417,7 +417,9 @@ def _get_twin(chip: ChipConfig, current: float = 0.0) -> Iterator[ClusterCompone
         int(slot): module.instrument_type
         for slot, module in metadata.root["clusterA"].modules.items()
     }
-    twin = get_twin(chip, _HARDWARE_CONFIG, _CLUSTER, modules, seed=5)
+    twin = get_twin(
+        chip.model_copy(update={"noise_seed": 5}), _HARDWARE_CONFIG, _CLUSTER, modules
+    )
     twin.set_current("q12_q13", current)
     twin.start()
     component = ClusterComponent(twin.components[_CLUSTER])

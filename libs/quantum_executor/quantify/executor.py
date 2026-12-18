@@ -438,7 +438,7 @@ def _get_twin(
     threadpool_limits(limits=1)
     [(name, conf)] = clusters.items()
     modules = {int(idx): each.instrument_type for idx, each in conf.modules.items()}
-    return get_twin(simulator.chip, hardware_config, name, modules, seed=simulator.seed)
+    return get_twin(simulator.chip, hardware_config, name, modules)
 
 
 def _get_recalibration_cluster(
